@@ -99,6 +99,16 @@ export interface PlayerConfig {
   isHuman: boolean;
 }
 
+export type EducationLevel = 'basico' | 'intermedio' | 'experto';
+
+export type AchievementId =
+  | 'first_dossier'
+  | 'first_audit'
+  | 'blue_team_shield'
+  | 'pure_deduction'
+  | 'passage_master'
+  | 'case_closed';
+
 export interface Player {
   id: string;
   index: number;
@@ -111,6 +121,10 @@ export interface Player {
   eliminated: boolean;
   notebook: PlayerNotebook;
   wasPulledIntoRoom: boolean; // Allows suggesting without moving on next turn
+  visitedRooms?: RoomId[];
+  auditBonusMove?: number;
+  auditCorrectCount?: number;
+  auditAnsweredCount?: number;
 }
 
 export interface Hypothesis {
@@ -133,6 +147,8 @@ export interface LogEntry {
     roomId?: RoomId;
     refuterName?: string;
     refuterSuspectId?: SuspectId;
+    checkedIndices?: number[];
+    originPlayerIndex?: number;
     dice?: [number, number];
   };
 }
@@ -187,6 +203,9 @@ export interface GameState {
     correct: boolean;
   } | null;
   log: LogEntry[];
+  educationLevel?: EducationLevel;
+  auditChallengesEnabled?: boolean;
+  auditBonusApplied?: number;
   createdAt: number;
   updatedAt: number;
 }

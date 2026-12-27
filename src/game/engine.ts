@@ -17,6 +17,7 @@ import {
 } from './data';
 import {
   CardId,
+  EducationLevel,
   GameState,
   GridPos,
   Hypothesis,
@@ -63,7 +64,11 @@ export function rollTwoDice(rng: () => number = Math.random): [number, number] {
 
 export function createInitialGame(
   configs: PlayerConfig[],
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  options?: {
+    educationLevel?: EducationLevel;
+    auditChallengesEnabled?: boolean;
+  }
 ): GameState {
   if (configs.length < 3 || configs.length > 6) {
     throw new Error('Se requieren entre 3 y 6 jugadores.');
@@ -111,6 +116,10 @@ export function createInitialGame(
       eliminated: false,
       notebook,
       wasPulledIntoRoom: false,
+      visitedRooms: [],
+      auditBonusMove: 0,
+      auditCorrectCount: 0,
+      auditAnsweredCount: 0,
     };
   });
 
@@ -151,6 +160,9 @@ export function createInitialGame(
     winnerPlayerIndex: null,
     finalAccusation: null,
     log: initialLog,
+    educationLevel: options?.educationLevel ?? 'basico',
+    auditChallengesEnabled: options?.auditChallengesEnabled ?? true,
+    auditBonusApplied: 0,
     createdAt: now,
     updatedAt: now,
   };
@@ -307,8 +319,17 @@ export function getFreeRoomSlot(state: GameState, roomId: RoomId, preferredIndex
 
 export function applyDiceRoll(state: GameState, dice: [number, number]): GameState {
   const active = state.players[state.activePlayerIndex];
-  const total = dice[0] + dice[1];
+  const bonus = active.auditBonusMove ?? 0;
+  const total = dice[0] + dice[1] + bonus;
   const reachable = computeReachableTargets(state, state.activePlayerIndex, total);
+  const players =
+    bonus > 0
+      ? state.players.map((p, idx) =>
+          idx === state.activePlayerIndex ? { ...p, auditBonusMove: 0 } : p
+        )
+      : state.players;
+
+  const bonusText = bonus > 0 ? ` (+${bonus} bonus de auditoría = ${total})` : ` = ${total}`;
   const logEntry: LogEntry = {
     id: makeId('roll'),
     turn: state.turnNumber,
@@ -316,7 +337,7 @@ export function applyDiceRoll(state: GameState, dice: [number, number]): GameSta
     actorName: active.name,
     actorSuspectId: active.suspectId,
     type: 'roll',
-    message: `${active.name} tiró los dados: ${dice[0]} + ${dice[1]} = ${total}.`,
+    message: `${active.name} tiró los dados: ${dice[0]} + ${dice[1]}${bonusText}.`,
     details: { dice },
   };
 
@@ -325,7 +346,9 @@ export function applyDiceRoll(state: GameState, dice: [number, number]): GameSta
     const canSuggest = active.roomId !== null && !state.hasSuggestedThisTurn;
     return {
       ...state,
+      players,
       dice,
+      auditBonusApplied: bonus,
       reachableTargets: [],
       phase: canSuggest ? 'awaiting_suggestion' : 'awaiting_end_turn',
       log: [
@@ -347,7 +370,9 @@ export function applyDiceRoll(state: GameState, dice: [number, number]): GameSta
 
   return {
     ...state,
+    players,
     dice,
+    auditBonusApplied: bonus,
     reachableTargets: reachable,
     phase: 'moving',
     log: [...state.log, logEntry],
@@ -361,11 +386,16 @@ export function applyMove(state: GameState, target: ReachableDestination): GameS
     if (idx !== state.activePlayerIndex) return p;
     if (target.roomId !== null) {
       const slot = getFreeRoomSlot(state, target.roomId, idx);
+      const prevVisited = p.visitedRooms ?? [];
+      const visitedRooms = prevVisited.includes(target.roomId)
+        ? prevVisited
+        : [...prevVisited, target.roomId];
       return {
         ...p,
         pos: slot,
         roomId: target.roomId,
         wasPulledIntoRoom: false,
+        visitedRooms,
       };
     }
     return {
@@ -412,11 +442,16 @@ export function applySecretPassage(state: GameState): GameState {
   const destRoom = ROOM_MAP[destRoomId];
   const players = state.players.map((p, idx) => {
     if (idx !== state.activePlayerIndex) return p;
+    const prevVisited = p.visitedRooms ?? [];
+    const visitedRooms = prevVisited.includes(destRoomId)
+      ? prevVisited
+      : [...prevVisited, destRoomId];
     return {
       ...p,
       pos: getFreeRoomSlot(state, destRoomId, idx),
       roomId: destRoomId,
       wasPulledIntoRoom: false,
+      visitedRooms,
     };
   });
 
@@ -435,9 +470,52 @@ export function applySecretPassage(state: GameState): GameState {
     ...state,
     players,
     dice: null,
+    auditBonusApplied: 0,
     reachableTargets: [],
     hasUsedPassageThisTurn: true,
     phase: 'awaiting_suggestion',
+    log: [...state.log, logEntry],
+    updatedAt: Date.now(),
+  };
+}
+
+export function recordAuditChallengeResult(
+  state: GameState,
+  playerIndex: number,
+  roomId: RoomId,
+  correct: boolean
+): GameState {
+  const target = state.players[playerIndex];
+  if (!target) return state;
+
+  const players = state.players.map((p, idx) => {
+    if (idx !== playerIndex) return p;
+    const prevVisited = p.visitedRooms ?? [];
+    const visitedRooms = prevVisited.includes(roomId) ? prevVisited : [...prevVisited, roomId];
+    return {
+      ...p,
+      visitedRooms,
+      auditAnsweredCount: (p.auditAnsweredCount ?? 0) + 1,
+      auditCorrectCount: (p.auditCorrectCount ?? 0) + (correct ? 1 : 0),
+      auditBonusMove: (p.auditBonusMove ?? 0) + (correct ? 1 : 0),
+    };
+  });
+
+  const logEntry: LogEntry = {
+    id: makeId('audit'),
+    turn: state.turnNumber,
+    timestamp: Date.now(),
+    actorName: target.name,
+    actorSuspectId: target.suspectId,
+    type: 'system',
+    message: correct
+      ? `${target.name} superó la Pista de Auditoría en ${ROOM_MAP[roomId].shortName} (+1 movimiento en su próxima tirada).`
+      : `${target.name} revisó la Pista de Auditoría en ${ROOM_MAP[roomId].shortName}.`,
+  };
+
+  return {
+    ...state,
+    players,
     log: [...state.log, logEntry],
     updatedAt: Date.now(),
   };

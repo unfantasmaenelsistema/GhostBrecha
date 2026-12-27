@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Award,
   BookOpen,
   Bot,
   CreditCard,
   Dices,
+  GraduationCap,
   History,
   Play,
   RotateCcw,
@@ -18,10 +20,19 @@ import {
 import { BlueprintBoard } from './components/BlueprintBoard';
 import { DiceFace, SuspectIcon } from './components/CardVisuals';
 import { DetectiveNotebook } from './components/DetectiveNotebook';
+import { AuditChallengeModal, DossierModal } from './components/EducationModals';
 import { GameOverModal, HypothesisModal, MyCardsModal, RefutationModal } from './components/GameModals';
+import { GuidePanel } from './components/GuidePanel';
 import { SetupModal } from './components/SetupModal';
 import { audioEngine } from './game/audio';
 import { ROOM_MAP, SUSPECTS, SUSPECT_MAP } from './game/data';
+import {
+  ACHIEVEMENTS,
+  AuditQuestion,
+  loadUnlockedAchievements,
+  pickAuditQuestion,
+  unlockAchievement,
+} from './game/education';
 import {
   applyAccusation,
   applyDiceRoll,
@@ -37,6 +48,7 @@ import {
   endTurn,
   getAIDeducedSolution,
   loadGameFromStorage,
+  recordAuditChallengeResult,
   rollTwoDice,
   saveGameToStorage,
   shouldAIUseSecretPassage,
@@ -44,8 +56,10 @@ import {
   updatePlayerNotebook,
 } from './game/engine';
 import {
+  AchievementId,
   AppScreen,
   CardId,
+  EducationLevel,
   GameState,
   GridPos,
   Hypothesis,
@@ -54,7 +68,7 @@ import {
   ReachableDestination,
 } from './game/types';
 
-type SideTab = 'notebook' | 'log' | 'players';
+type SideTab = 'notebook' | 'log' | 'players' | 'guide';
 
 function buildAutostartConfigs(): PlayerConfig[] {
   return [
@@ -72,6 +86,15 @@ export default function App() {
   const [sideTab, setSideTab] = useState<SideTab>('notebook');
   const [showHandModal, setShowHandModal] = useState(false);
   const [hypothesisModal, setHypothesisModal] = useState<'suggestion' | 'accusation' | null>(null);
+  const [activeDossierCardId, setActiveDossierCardId] = useState<CardId | null>(null);
+  const [activeAuditQuestion, setActiveAuditQuestion] = useState<{
+    playerIndex: number;
+    question: AuditQuestion;
+  } | null>(null);
+  const [unlockedAchievements, setUnlockedAchievements] = useState<AchievementId[]>(() =>
+    loadUnlockedAchievements()
+  );
+  const [achievementToast, setAchievementToast] = useState<string | null>(null);
   const [isRolling, setIsRolling] = useState(false);
   const [animatedPos, setAnimatedPos] = useState<{ playerIndex: number; pos: GridPos } | null>(null);
   const [muted, setMuted] = useState(() => audioEngine.isMuted());
@@ -79,7 +102,25 @@ export default function App() {
   const stepTimerRef = useRef<number | null>(null);
   const aiTimerRef = useRef<number | null>(null);
   const rollTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
+
+  const grantAchievement = useCallback((id: AchievementId) => {
+    setUnlockedAchievements((prev) => {
+      const result = unlockAchievement(prev, id);
+      if (result.newlyUnlocked) {
+        const meta = ACHIEVEMENTS.find((a) => a.id === id);
+        if (meta) {
+          setAchievementToast(`Logro desbloqueado: ${meta.title}`);
+          if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = window.setTimeout(() => {
+            setAchievementToast(null);
+          }, 3600);
+        }
+      }
+      return result.list;
+    });
+  }, []);
 
   const clearTimers = useCallback(() => {
     if (stepTimerRef.current !== null) {
@@ -93,6 +134,10 @@ export default function App() {
     if (rollTimerRef.current !== null) {
       window.clearTimeout(rollTimerRef.current);
       rollTimerRef.current = null;
+    }
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
     }
   }, []);
 
@@ -157,16 +202,30 @@ export default function App() {
     setMuted(audioEngine.toggleMute());
   };
 
-  const handleStartNewGame = (configs: PlayerConfig[]) => {
+  const handleStartNewGame = (
+    configs: PlayerConfig[],
+    options?: { educationLevel: EducationLevel; auditChallengesEnabled: boolean }
+  ) => {
     clearTimers();
     audioEngine.playClick();
-    const fresh = createInitialGame(configs);
+    const fresh = createInitialGame(configs, Math.random, options);
     setAnimatedPos(null);
     setShowHandModal(false);
     setHypothesisModal(null);
+    setActiveDossierCardId(null);
+    setActiveAuditQuestion(null);
     setGameState(fresh);
     setScreen('playing');
   };
+
+  const handleOpenDossier = useCallback(
+    (cardId: CardId) => {
+      audioEngine.playClick();
+      setActiveDossierCardId(cardId);
+      grantAchievement('first_dossier');
+    },
+    [grantAchievement]
+  );
 
   const handleContinueSaved = () => {
     if (!savedGame) return;
@@ -175,6 +234,8 @@ export default function App() {
     setAnimatedPos(null);
     setShowHandModal(false);
     setHypothesisModal(null);
+    setActiveDossierCardId(null);
+    setActiveAuditQuestion(null);
     setGameState(savedGame);
     setScreen('playing');
   };
@@ -185,33 +246,49 @@ export default function App() {
     setSavedGame(null);
     setHypothesisModal(null);
     setShowHandModal(false);
+    setActiveDossierCardId(null);
+    setActiveAuditQuestion(null);
     setScreen('setup');
   };
 
   // Animated step-by-step token movement along BFS path
-  const animateMoveToTarget = useCallback((stateSnapshot: GameState, target: ReachableDestination) => {
-    const playerIndex = stateSnapshot.activePlayerIndex;
-    const path = target.path.length > 0 ? target.path : [{ x: target.x, y: target.y }];
-    setGameState((prev) => (prev ? { ...prev, phase: 'animating_move', reachableTargets: [] } : prev));
+  const animateMoveToTarget = useCallback(
+    (stateSnapshot: GameState, target: ReachableDestination) => {
+      const playerIndex = stateSnapshot.activePlayerIndex;
+      const actor = stateSnapshot.players[playerIndex];
+      const isNewRoomForHuman =
+        actor.isHuman &&
+        target.roomId !== null &&
+        (stateSnapshot.auditChallengesEnabled ?? true) &&
+        !(actor.visitedRooms ?? []).includes(target.roomId);
 
-    let step = 0;
-    const walk = () => {
-      if (step < path.length) {
-        setAnimatedPos({ playerIndex, pos: path[step] });
-        if (step === path.length - 1 && target.roomId !== null) {
-          audioEngine.playDoorOpen();
+      const path = target.path.length > 0 ? target.path : [{ x: target.x, y: target.y }];
+      setGameState((prev) => (prev ? { ...prev, phase: 'animating_move', reachableTargets: [] } : prev));
+
+      let step = 0;
+      const walk = () => {
+        if (step < path.length) {
+          setAnimatedPos({ playerIndex, pos: path[step] });
+          if (step === path.length - 1 && target.roomId !== null) {
+            audioEngine.playDoorOpen();
+          } else {
+            audioEngine.playFootstep(step);
+          }
+          step++;
+          stepTimerRef.current = window.setTimeout(walk, 130);
         } else {
-          audioEngine.playFootstep(step);
+          setAnimatedPos(null);
+          setGameState((prev) => (prev ? applyMove(prev, target) : prev));
+          if (isNewRoomForHuman && target.roomId !== null) {
+            const q = pickAuditQuestion(target.roomId, stateSnapshot.educationLevel ?? 'basico');
+            setActiveAuditQuestion({ playerIndex, question: q });
+          }
         }
-        step++;
-        stepTimerRef.current = window.setTimeout(walk, 130);
-      } else {
-        setAnimatedPos(null);
-        setGameState((prev) => (prev ? applyMove(prev, target) : prev));
-      }
-    };
-    walk();
-  }, []);
+      };
+      walk();
+    },
+    []
+  );
 
   const handleRollDice = useCallback(() => {
     if (!gameState || gameState.phase !== 'awaiting_roll' || isRolling) return;
@@ -226,9 +303,44 @@ export default function App() {
 
   const handleSecretPassage = useCallback(() => {
     if (!gameState || gameState.phase !== 'awaiting_roll') return;
+    const active = gameState.players[gameState.activePlayerIndex];
+    const destRoomId = active.roomId ? ROOM_MAP[active.roomId].secretPassageTo : undefined;
+    const isNewRoomForHuman =
+      active.isHuman &&
+      destRoomId !== undefined &&
+      (gameState.auditChallengesEnabled ?? true) &&
+      !(active.visitedRooms ?? []).includes(destRoomId);
+
     audioEngine.playSecretPassage();
     setGameState((prev) => (prev ? applySecretPassage(prev) : prev));
-  }, [gameState]);
+    if (active.isHuman) {
+      grantAchievement('passage_master');
+    }
+    if (isNewRoomForHuman && destRoomId) {
+      const q = pickAuditQuestion(destRoomId, gameState.educationLevel ?? 'basico');
+      setActiveAuditQuestion({ playerIndex: gameState.activePlayerIndex, question: q });
+    }
+  }, [gameState, grantAchievement]);
+
+  const handleAuditComplete = (correct: boolean) => {
+    if (!activeAuditQuestion) return;
+    const { playerIndex, question } = activeAuditQuestion;
+    setActiveAuditQuestion(null);
+    if (correct) {
+      audioEngine.playClueReveal();
+      grantAchievement('first_audit');
+    } else {
+      audioEngine.playClick();
+    }
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = recordAuditChallengeResult(prev, playerIndex, question.roomId, correct);
+      if ((next.players[playerIndex].auditCorrectCount ?? 0) >= 3) {
+        grantAchievement('blue_team_shield');
+      }
+      return next;
+    });
+  };
 
   const handleSubmitSuggestion = (hypothesis: Hypothesis) => {
     setHypothesisModal(null);
@@ -251,6 +363,9 @@ export default function App() {
       const next = applyAccusation(prev, hypothesis);
       if (next.phase === 'gameover' && next.winnerPlayerIndex !== null) {
         audioEngine.playVictory();
+        if (next.players[next.winnerPlayerIndex].isHuman) {
+          grantAchievement('case_closed');
+        }
       } else {
         audioEngine.playElimination();
       }
@@ -288,7 +403,13 @@ export default function App() {
 
   // ------------------------- AI Turn & Refutation Driver -------------------------
   useEffect(() => {
-    if (screen !== 'playing' || !gameState || gameState.phase === 'gameover' || gameState.phase === 'animating_move') {
+    if (
+      screen !== 'playing' ||
+      !gameState ||
+      gameState.phase === 'gameover' ||
+      gameState.phase === 'animating_move' ||
+      activeAuditQuestion !== null
+    ) {
       return;
     }
 
@@ -403,7 +524,7 @@ export default function App() {
     return () => {
       if (aiTimerRef.current !== null) window.clearTimeout(aiTimerRef.current);
     };
-  }, [screen, gameState, animateMoveToTarget]);
+  }, [screen, gameState, activeAuditQuestion, animateMoveToTarget]);
 
   const activePlayer = gameState ? gameState.players[gameState.activePlayerIndex] : null;
   const activeIsHuman = Boolean(activePlayer?.isHuman);
@@ -574,14 +695,19 @@ export default function App() {
               )}
             </div>
 
-            {/* Location status line */}
-            <div className="mb-3 flex items-center justify-between text-xs text-slate-400">
+            {/* Location & bonus status line */}
+            <div className="mb-3 flex items-center justify-between gap-2 text-xs text-slate-400">
               <span className="truncate">
                 Ubicación:{' '}
                 <strong className="text-slate-200">
                   {currentRoom ? currentRoom.shortName : 'Pasillo'}
                 </strong>
               </span>
+              {(activePlayer.auditBonusMove ?? 0) > 0 && (
+                <span className="shrink-0 font-mono text-[11px] font-semibold text-amber-300">
+                  +{activePlayer.auditBonusMove} mov. bonus
+                </span>
+              )}
               {activePlayer.eliminated && (
                 <span className="font-medium text-rose-400">Eliminado</span>
               )}
@@ -591,7 +717,11 @@ export default function App() {
             <div className="grid grid-cols-2 gap-2">
               {activeIsHuman && gameState.phase === 'moving' && (
                 <div className="col-span-2 rounded-lg border border-emerald-500/45 bg-emerald-950/35 px-3 py-2 text-center text-xs font-medium text-emerald-200">
-                  Avanza hasta <strong className="font-mono text-emerald-100 tabular-nums">{(gameState.dice?.[0] ?? 0) + (gameState.dice?.[1] ?? 0)}</strong> casillas. Elige una casilla o puerta resaltada.
+                  Avanza hasta{' '}
+                  <strong className="font-mono text-emerald-100 tabular-nums">
+                    {(gameState.dice?.[0] ?? 0) + (gameState.dice?.[1] ?? 0) + (gameState.auditBonusApplied ?? 0)}
+                  </strong>{' '}
+                  casillas{(gameState.auditBonusApplied ?? 0) > 0 ? ' (incluye +1 auditoría)' : ''}. Elige una casilla o puerta resaltada.
                 </div>
               )}
 
@@ -662,12 +792,13 @@ export default function App() {
             </div>
           </div>
 
-          {/* Sidebar Segmented Tabs */}
-          <div className="grid grid-cols-3 border-b border-slate-800 bg-[#09111d] p-1">
+          {/* Sidebar Segmented Tabs (4 compact single-line tabs) */}
+          <div className="grid grid-cols-4 border-b border-slate-800 bg-[#09111d] p-1">
             {[
               { id: 'notebook' as SideTab, label: 'Libreta', icon: BookOpen },
               { id: 'log' as SideTab, label: 'Registro', icon: History },
               { id: 'players' as SideTab, label: 'Equipo', icon: Users },
+              { id: 'guide' as SideTab, label: 'Guía', icon: GraduationCap },
             ].map((tab) => {
               const Icon = tab.icon;
               const isActive = sideTab === tab.id;
@@ -676,13 +807,13 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   onClick={() => setSideTab(tab.id)}
-                  className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
                     isActive
                       ? 'bg-sky-600/25 text-sky-200'
                       : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span>{tab.label}</span>
                 </button>
               );
@@ -693,9 +824,20 @@ export default function App() {
           <div className="min-h-0 flex-1 overflow-hidden p-3">
             {sideTab === 'notebook' && (
               <DetectiveNotebook
+                gameState={gameState}
                 player={notebookPlayer}
                 onChangeMark={handleChangeMark}
                 onChangeNote={handleChangeNote}
+                onOpenDossier={handleOpenDossier}
+                onSocHintOpened={() => grantAchievement('pure_deduction')}
+              />
+            )}
+
+            {sideTab === 'guide' && (
+              <GuidePanel
+                unlockedAchievements={unlockedAchievements}
+                onOpenDossier={handleOpenDossier}
+                onGlossaryConsult={() => grantAchievement('first_dossier')}
               />
             )}
 
@@ -780,7 +922,36 @@ export default function App() {
       )}
 
       {showHandModal && notebookPlayer && (
-        <MyCardsModal player={notebookPlayer} onClose={() => setShowHandModal(false)} />
+        <MyCardsModal
+          player={notebookPlayer}
+          onClose={() => setShowHandModal(false)}
+          onInspectCard={handleOpenDossier}
+        />
+      )}
+
+      {activeDossierCardId && (
+        <DossierModal
+          cardId={activeDossierCardId}
+          onClose={() => setActiveDossierCardId(null)}
+        />
+      )}
+
+      {activeAuditQuestion && (
+        <AuditChallengeModal
+          question={activeAuditQuestion.question}
+          onComplete={handleAuditComplete}
+          onSkip={() => setActiveAuditQuestion(null)}
+        />
+      )}
+
+      {achievementToast && (
+        <div
+          role="status"
+          className="fixed bottom-4 left-4 z-[70] flex items-center gap-2 rounded-lg border border-amber-500/50 bg-[#121a29]/95 px-4 py-2.5 text-xs font-semibold text-amber-200 shadow-xl"
+        >
+          <Award className="h-4 w-4 text-amber-400" />
+          <span>{achievementToast}</span>
+        </div>
       )}
 
       {hypothesisModal && gameState && activePlayer && (

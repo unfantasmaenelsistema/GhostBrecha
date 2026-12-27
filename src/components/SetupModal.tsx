@@ -1,12 +1,15 @@
 import { useState } from 'react';
-import { Bot, Play, User, X } from 'lucide-react';
+import { Bot, GraduationCap, Play, User, X } from 'lucide-react';
 import { SUSPECTS } from '../game/data';
-import { PlayerConfig, SuspectId } from '../game/types';
+import { EducationLevel, PlayerConfig, SuspectId } from '../game/types';
 import { SuspectIcon } from './CardVisuals';
 
 interface SetupModalProps {
   onCancel: () => void;
-  onStartGame: (configs: PlayerConfig[]) => void;
+  onStartGame: (
+    configs: PlayerConfig[],
+    options: { educationLevel: EducationLevel; auditChallengesEnabled: boolean }
+  ) => void;
 }
 
 const DEFAULT_NAMES: Record<SuspectId, string> = {
@@ -18,8 +21,16 @@ const DEFAULT_NAMES: Record<SuspectId, string> = {
   cipher: 'Prof. Cipher',
 };
 
+const LEVEL_OPTIONS: { id: EducationLevel; label: string }[] = [
+  { id: 'basico', label: 'Básico' },
+  { id: 'intermedio', label: 'Intermedio' },
+  { id: 'experto', label: 'Experto' },
+];
+
 export function SetupModal({ onCancel, onStartGame }: SetupModalProps) {
   const [playerCount, setPlayerCount] = useState<number>(4);
+  const [educationLevel, setEducationLevel] = useState<EducationLevel>('basico');
+  const [auditChallengesEnabled, setAuditChallengesEnabled] = useState<boolean>(true);
   const [slots, setSlots] = useState<PlayerConfig[]>(
     SUSPECTS.map((s, idx) => ({
       name: DEFAULT_NAMES[s.id],
@@ -38,7 +49,6 @@ export function SetupModal({ onCancel, onStartGame }: SetupModalProps) {
   };
 
   const handleSuspectChange = (idx: number, nextSuspectId: SuspectId) => {
-    // Swap smoothly if another slot already uses that suspect
     setSlots((prev) => {
       const otherIdx = prev.findIndex((s, i) => i !== idx && s.suspectId === nextSuspectId);
       const currentSuspectId = prev[idx].suspectId;
@@ -71,7 +81,8 @@ export function SetupModal({ onCancel, onStartGame }: SetupModalProps) {
       activeSlots.map((s) => ({
         ...s,
         name: s.name.trim() || DEFAULT_NAMES[s.suspectId],
-      }))
+      })),
+      { educationLevel, auditChallengesEnabled }
     );
   };
 
@@ -86,13 +97,13 @@ export function SetupModal({ onCancel, onStartGame }: SetupModalProps) {
         onSubmit={handleSubmit}
         className="w-full max-w-2xl rounded-xl border border-sky-400/35 bg-[#0d1524] p-6 shadow-2xl"
       >
-        <div className="mb-5 flex items-start justify-between border-b border-slate-700/70 pb-4">
+        <div className="mb-4 flex items-start justify-between border-b border-slate-700/70 pb-3">
           <div>
             <h2 id="setup-title" className="font-display text-3xl font-bold tracking-wide text-slate-100">
               Configurar partida
             </h2>
             <p className="mt-1 text-sm text-slate-400">
-              Elige de 3 a 6 investigadores, asigna su rol y decide quién controla cada ficha.
+              Elige de 3 a 6 investigadores, dificultad educativa y desafíos de auditoría.
             </p>
           </div>
           <button
@@ -105,29 +116,67 @@ export function SetupModal({ onCancel, onStartGame }: SetupModalProps) {
           </button>
         </div>
 
-        {/* Player count segmented control */}
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <span className="text-sm font-medium text-slate-300">Número de jugadores</span>
-          <div className="flex items-center gap-1 rounded-lg border border-slate-700/80 bg-[#09101b] p-1">
-            {[3, 4, 5, 6].map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => setPlayerCount(n)}
-                className={`min-w-[44px] rounded-md px-3 py-1.5 font-mono text-sm font-semibold tabular-nums transition-colors ${
-                  playerCount === n
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'
-                }`}
-              >
-                {n}
-              </button>
-            ))}
+        {/* Player count & Education level */}
+        <div className="mb-4 grid gap-3 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#09111d] px-3 py-2">
+            <span className="text-xs font-medium text-slate-300">Jugadores</span>
+            <div className="flex items-center gap-1">
+              {[3, 4, 5, 6].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setPlayerCount(n)}
+                  className={`min-w-[32px] rounded px-2 py-1 font-mono text-xs font-semibold tabular-nums transition-colors ${
+                    playerCount === n
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#09111d] px-3 py-2">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
+              <GraduationCap className="h-3.5 w-3.5 text-amber-300" />
+              <span>Nivel</span>
+            </span>
+            <div className="flex items-center gap-1">
+              {LEVEL_OPTIONS.map((lvl) => (
+                <button
+                  key={lvl.id}
+                  type="button"
+                  onClick={() => setEducationLevel(lvl.id)}
+                  className={`rounded px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    educationLevel === lvl.id
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'
+                  }`}
+                >
+                  {lvl.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
+        {/* Optional Audit quiz toggle */}
+        <label className="mb-4 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#09111d] px-3 py-2.5 text-xs text-slate-300 hover:border-slate-700">
+          <span>
+            <strong className="text-slate-100">Pistas de Auditoría opcionales</strong> · Pregunta rápida al entrar en una estancia nueva (+1 movimiento si aciertas)
+          </span>
+          <input
+            type="checkbox"
+            checked={auditChallengesEnabled}
+            onChange={(e) => setAuditChallengesEnabled(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-600 accent-sky-500"
+          />
+        </label>
+
         {/* Player rows */}
-        <div className="cyber-scroll mb-5 max-h-[340px] space-y-2.5 overflow-y-auto pr-1">
+        <div className="cyber-scroll mb-4 max-h-[290px] space-y-2 overflow-y-auto pr-1">
           {activeSlots.map((slot, idx) => (
             <div
               key={idx}
@@ -189,12 +238,12 @@ export function SetupModal({ onCancel, onStartGame }: SetupModalProps) {
         </div>
 
         {humanCount === 0 && (
-          <p className="mb-4 text-xs text-rose-400">
+          <p className="mb-3 text-xs text-rose-400">
             Debe haber al menos un jugador Humano para iniciar la investigación.
           </p>
         )}
 
-        <div className="flex items-center justify-end gap-3 border-t border-slate-700/70 pt-4">
+        <div className="flex items-center justify-end gap-3 border-t border-slate-700/70 pt-3">
           <button
             type="button"
             onClick={onCancel}

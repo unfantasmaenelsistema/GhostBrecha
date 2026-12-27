@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Eye, Lock, Scale, Search, ShieldAlert, Trophy, X } from 'lucide-react';
+import { Eye, FileText, Lock, Scale, Search, ShieldAlert, ShieldCheck, Trophy, X } from 'lucide-react';
 import { ROOMS, ROOM_MAP, SUSPECTS, SUSPECT_MAP, VECTORS, VECTOR_MAP } from '../game/data';
+import { buildPostIncidentReport } from '../game/education';
 import {
   CardId,
   GameState,
@@ -16,9 +17,11 @@ import { ClueCard, SuspectIcon } from './CardVisuals';
 export function MyCardsModal({
   player,
   onClose,
+  onInspectCard,
 }: {
   player: Player;
   onClose: () => void;
+  onInspectCard: (cardId: CardId) => void;
 }) {
   return (
     <div
@@ -36,7 +39,7 @@ export function MyCardsModal({
                 Cartas de {player.name}
               </h2>
               <p className="text-xs text-slate-400">
-                {player.hand.length} pistas confidenciales en tu mano · Ya marcadas como descartadas en tu libreta.
+                {player.hand.length} pistas en tu mano · Pulsa cualquier carta para leer su ficha educativa y mitigaciones.
               </p>
             </div>
           </div>
@@ -52,7 +55,13 @@ export function MyCardsModal({
 
         <div className="flex flex-wrap justify-center gap-3 py-2">
           {player.hand.map((cardId) => (
-            <ClueCard key={cardId} cardId={cardId} size="md" />
+            <ClueCard
+              key={cardId}
+              cardId={cardId}
+              size="md"
+              selectable
+              onClick={() => onInspectCard(cardId)}
+            />
           ))}
         </div>
 
@@ -443,7 +452,9 @@ export function GameOverModal({
   onNewGame: () => void;
   onBackToTitle: () => void;
 }) {
+  const [tab, setTab] = useState<'summary' | 'report'>('summary');
   const winner = state.winnerPlayerIndex !== null ? state.players[state.winnerPlayerIndex] : null;
+  const report = buildPostIncidentReport(state.solution);
 
   return (
     <div
@@ -453,27 +464,79 @@ export function GameOverModal({
       aria-labelledby="gameover-title"
     >
       <div
-        className={`w-full max-w-2xl rounded-xl border bg-[#0d1524] p-7 text-center shadow-2xl ${
+        className={`w-full max-w-2xl rounded-xl border bg-[#0d1524] p-6 shadow-2xl ${
           winner ? 'border-emerald-500/50' : 'border-rose-500/50'
         }`}
       >
-        {winner ? (
-          <Trophy className="mx-auto mb-2 h-11 w-11 text-amber-400" />
-        ) : (
-          <ShieldAlert className="mx-auto mb-2 h-11 w-11 text-rose-400" />
-        )}
-        <h2 id="gameover-title" className="font-display text-4xl font-bold text-slate-100">
-          {winner ? `¡${winner.name} resolvió la brecha!` : 'Brecha sin resolver'}
-        </h2>
-        <p className="mt-1.5 text-sm text-slate-400">
-          Archivo Cifrado abierto tras <span className="font-mono text-slate-200 tabular-nums">{state.turnNumber}</span> turnos.
-        </p>
-
-        <div className="my-6 flex flex-wrap justify-center gap-3">
-          <ClueCard cardId={state.solution.suspectId} size="md" revealAnim />
-          <ClueCard cardId={state.solution.vectorId} size="md" revealAnim />
-          <ClueCard cardId={state.solution.roomId} size="md" revealAnim />
+        <div className="text-center">
+          {winner ? (
+            <Trophy className="mx-auto mb-1.5 h-10 w-10 text-amber-400" />
+          ) : (
+            <ShieldAlert className="mx-auto mb-1.5 h-10 w-10 text-rose-400" />
+          )}
+          <h2 id="gameover-title" className="font-display text-3xl font-bold text-slate-100">
+            {winner ? `¡${winner.name} resolvió la brecha!` : 'Brecha sin resolver'}
+          </h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Archivo Cifrado abierto tras <span className="font-mono text-slate-200 tabular-nums">{state.turnNumber}</span> turnos.
+          </p>
         </div>
+
+        {/* Toggle between Solution Cards and Post-Incident Kill Chain Report */}
+        <div className="mx-auto mt-4 grid max-w-sm grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-[#09111d] p-1">
+          <button
+            type="button"
+            onClick={() => setTab('summary')}
+            className={`rounded-md py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              tab === 'summary' ? 'bg-sky-600/30 text-sky-200' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Archivo Cifrado
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('report')}
+            className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              tab === 'report' ? 'bg-emerald-600/30 text-emerald-200' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>Informe Post-Incidente</span>
+          </button>
+        </div>
+
+        {tab === 'summary' ? (
+          <div className="my-5 flex flex-wrap justify-center gap-3">
+            <ClueCard cardId={state.solution.suspectId} size="md" revealAnim />
+            <ClueCard cardId={state.solution.vectorId} size="md" revealAnim />
+            <ClueCard cardId={state.solution.roomId} size="md" revealAnim />
+          </div>
+        ) : (
+          <div className="cyber-scroll my-4 max-h-[300px] space-y-2.5 overflow-y-auto pr-1 text-left">
+            <p className="rounded-lg border border-slate-700/80 bg-[#09111d] px-3 py-2 text-xs font-medium text-slate-200">
+              {report.headline}
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {report.stages.map((st) => (
+                <div key={st.phase} className="rounded-lg border border-slate-800 bg-[#09111d] p-2.5 text-xs">
+                  <div className="mb-0.5 font-semibold text-sky-300">{st.phase}</div>
+                  <p className="leading-snug text-slate-300">{st.detail}</p>
+                </div>
+              ))}
+            </div>
+            <div className="rounded-lg border border-emerald-500/35 bg-emerald-950/20 p-3 text-xs">
+              <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-emerald-300">
+                <ShieldCheck className="h-4 w-4" />
+                <span>3 medidas defensivas (Blue Team) para evitarlo</span>
+              </div>
+              <ul className="list-disc space-y-1 pl-4 text-emerald-100/90">
+                {report.defenses.map((def, idx) => (
+                  <li key={idx}>{def}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-center gap-3 border-t border-slate-700/70 pt-4">
           <button

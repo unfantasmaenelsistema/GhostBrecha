@@ -1,14 +1,18 @@
 import { useState } from 'react';
-import { Check, HelpCircle, MessageSquare, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, HelpCircle, Info, Lightbulb, MessageSquare, X } from 'lucide-react';
 import { ROOMS, SUSPECTS, VECTORS } from '../game/data';
+import { computeSocInsights } from '../game/education';
 import { cycleNotebookMark } from '../game/engine';
-import { CardId, GameCard, NotebookMark, Player } from '../game/types';
+import { CardId, GameCard, GameState, NotebookMark, Player } from '../game/types';
 import { CardIcon } from './CardVisuals';
 
 interface DetectiveNotebookProps {
+  gameState: GameState;
   player: Player;
   onChangeMark: (cardId: CardId, nextMark: NotebookMark) => void;
   onChangeNote: (cardId: CardId, note: string) => void;
+  onOpenDossier: (cardId: CardId) => void;
+  onSocHintOpened: () => void;
 }
 
 function MarkBadge({ mark }: { mark: NotebookMark }) {
@@ -48,6 +52,7 @@ function NotebookSection({
   setEditingId,
   onChangeMark,
   onChangeNote,
+  onOpenDossier,
 }: {
   title: string;
   items: GameCard[];
@@ -56,6 +61,7 @@ function NotebookSection({
   setEditingId: (id: CardId | null) => void;
   onChangeMark: (cardId: CardId, nextMark: NotebookMark) => void;
   onChangeNote: (cardId: CardId, note: string) => void;
+  onOpenDossier: (cardId: CardId) => void;
 }) {
   return (
     <div className="mb-3">
@@ -73,7 +79,7 @@ function NotebookSection({
 
           return (
             <div key={item.id} className="rounded border border-slate-800/80 bg-[#0d1624]/80 transition-colors hover:border-slate-700">
-              <div className="flex items-center gap-2 px-2 py-1.5">
+              <div className="flex items-center gap-1.5 px-2 py-1.5">
                 <button
                   type="button"
                   onClick={() => onChangeMark(item.id, cycleNotebookMark(entry.mark))}
@@ -113,6 +119,15 @@ function NotebookSection({
                 </button>
                 <button
                   type="button"
+                  onClick={() => onOpenDossier(item.id)}
+                  className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400"
+                  aria-label={`Ver ficha didáctica de ${item.name}`}
+                  title="Ficha didáctica"
+                >
+                  <Info className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setEditingId(isEditing ? null : item.id)}
                   className={`shrink-0 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
                     entry.note ? 'text-sky-400' : ''
@@ -149,15 +164,74 @@ function NotebookSection({
   );
 }
 
-export function DetectiveNotebook({ player, onChangeMark, onChangeNote }: DetectiveNotebookProps) {
+export function DetectiveNotebook({
+  gameState,
+  player,
+  onChangeMark,
+  onChangeNote,
+  onOpenDossier,
+  onSocHintOpened,
+}: DetectiveNotebookProps) {
   const [editingId, setEditingId] = useState<CardId | null>(null);
+  const [socOpen, setSocOpen] = useState<boolean>(
+    (gameState.educationLevel ?? 'basico') === 'basico'
+  );
+
+  const insights = computeSocInsights(gameState, player.index);
+
+  const handleToggleSoc = () => {
+    const next = !socOpen;
+    setSocOpen(next);
+    if (next) onSocHintOpened();
+  };
 
   return (
     <div className="flex h-full flex-col">
+      {/* Pista del SOC collapsible logical deduction banner */}
+      <div className="mb-2.5 rounded-lg border border-sky-500/35 bg-sky-950/20">
+        <button
+          type="button"
+          onClick={handleToggleSoc}
+          className="flex w-full items-center justify-between px-2.5 py-2 text-left text-xs font-semibold text-sky-200 hover:bg-sky-950/35"
+          aria-expanded={socOpen}
+        >
+          <span className="flex items-center gap-1.5">
+            <Lightbulb className="h-3.5 w-3.5 text-amber-300" />
+            <span>Pista del SOC ({insights.length})</span>
+          </span>
+          {socOpen ? (
+            <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+          )}
+        </button>
+        {socOpen && (
+          <div className="space-y-1.5 border-t border-sky-500/20 px-2.5 py-2">
+            {insights.slice(0, 2).map((ins) => (
+              <div key={ins.id} className="text-[11px] leading-snug">
+                <div
+                  className={
+                    ins.severity === 'critical'
+                      ? 'font-semibold text-amber-200'
+                      : ins.severity === 'deduction'
+                        ? 'font-semibold text-emerald-200'
+                        : 'font-semibold text-slate-200'
+                  }
+                >
+                  {ins.title}
+                </div>
+                <p className="mt-0.5 text-slate-300">{ins.description}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
-        <span>Clic para ciclar estado</span>
+        <span>Clic para ciclar estado · Info: ficha</span>
         <span className="font-mono text-slate-500">✕ / ? / ✓</span>
       </div>
+
       <div className="cyber-scroll flex-1 overflow-y-auto pr-1">
         <NotebookSection
           title="Sospechosos (6)"
@@ -167,6 +241,7 @@ export function DetectiveNotebook({ player, onChangeMark, onChangeNote }: Detect
           setEditingId={setEditingId}
           onChangeMark={onChangeMark}
           onChangeNote={onChangeNote}
+          onOpenDossier={onOpenDossier}
         />
         <NotebookSection
           title="Vectores de Ataque (6)"
@@ -176,6 +251,7 @@ export function DetectiveNotebook({ player, onChangeMark, onChangeNote }: Detect
           setEditingId={setEditingId}
           onChangeMark={onChangeMark}
           onChangeNote={onChangeNote}
+          onOpenDossier={onOpenDossier}
         />
         <NotebookSection
           title="Estancias (9)"
@@ -185,6 +261,7 @@ export function DetectiveNotebook({ player, onChangeMark, onChangeNote }: Detect
           setEditingId={setEditingId}
           onChangeMark={onChangeMark}
           onChangeNote={onChangeNote}
+          onOpenDossier={onOpenDossier}
         />
       </div>
     </div>

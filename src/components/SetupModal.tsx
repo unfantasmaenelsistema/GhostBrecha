@@ -3,8 +3,11 @@ import { Bot, GraduationCap, Play, User, X } from 'lucide-react';
 import { SUSPECTS } from '../game/data';
 import { EducationLevel, PlayerConfig, SuspectId } from '../game/types';
 import { SuspectIcon } from './CardVisuals';
+import { focusDialog } from './focusDialog';
 
 interface SetupModalProps {
+  /** Turno de la partida que se perderá al empezar otra */
+  savedTurn: number | null;
   onCancel: () => void;
   onStartGame: (
     configs: PlayerConfig[],
@@ -12,14 +15,7 @@ interface SetupModalProps {
   ) => void;
 }
 
-const DEFAULT_NAMES: Record<SuspectId, string> = {
-  scarlet: 'Agente Scarlet',
-  root: 'Coronel Root',
-  proxy: 'Sra. Proxy',
-  kernel: 'Sr. Kernel',
-  firewall: 'Sra. Firewall',
-  cipher: 'Prof. Cipher',
-};
+const DEFAULT_NAMES = Object.fromEntries(SUSPECTS.map((s) => [s.id, s.name])) as Record<SuspectId, string>;
 
 const LEVEL_OPTIONS: { id: EducationLevel; label: string }[] = [
   { id: 'basico', label: 'Básico' },
@@ -27,7 +23,7 @@ const LEVEL_OPTIONS: { id: EducationLevel; label: string }[] = [
   { id: 'experto', label: 'Experto' },
 ];
 
-export function SetupModal({ onCancel, onStartGame }: SetupModalProps) {
+export function SetupModal({ savedTurn, onCancel, onStartGame }: SetupModalProps) {
   const [playerCount, setPlayerCount] = useState<number>(4);
   const [educationLevel, setEducationLevel] = useState<EducationLevel>('basico');
   const [auditChallengesEnabled, setAuditChallengesEnabled] = useState<boolean>(true);
@@ -90,6 +86,8 @@ export function SetupModal({ onCancel, onStartGame }: SetupModalProps) {
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
+      tabIndex={-1}
+      ref={focusDialog}
       aria-modal="true"
       aria-labelledby="setup-title"
     >
@@ -236,6 +234,12 @@ export function SetupModal({ onCancel, onStartGame }: SetupModalProps) {
             </div>
           ))}
         </div>
+
+        {savedTurn !== null && (
+          <p className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            Al comenzar se borrará la partida guardada (turno {savedTurn}).
+          </p>
+        )}
 
         {humanCount === 0 && (
           <p className="mb-3 text-xs text-rose-400">

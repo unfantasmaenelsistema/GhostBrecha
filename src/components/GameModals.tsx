@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, FileText, Lock, Scale, Search, ShieldAlert, ShieldCheck, Trophy, X } from 'lucide-react';
+import { Eye, FileText, Scale, Search, ShieldAlert, ShieldCheck, Trophy, X } from 'lucide-react';
 import { ROOMS, ROOM_MAP, SUSPECTS, SUSPECT_MAP, VECTORS, VECTOR_MAP } from '../game/data';
 import { buildPostIncidentReport } from '../game/education';
 import {
@@ -12,6 +12,7 @@ import {
   VectorId,
 } from '../game/types';
 import { ClueCard, SuspectIcon } from './CardVisuals';
+import { focusDialog } from './focusDialog';
 
 /* ----------------------------- My Cards Modal ----------------------------- */
 export function MyCardsModal({
@@ -27,6 +28,8 @@ export function MyCardsModal({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
       role="dialog"
+      tabIndex={-1}
+      ref={focusDialog}
       aria-modal="true"
       aria-labelledby="hand-modal-title"
     >
@@ -85,6 +88,7 @@ export function HypothesisModal({
   fixedRoomId,
   defaultSuspectId,
   defaultVectorId,
+  defaultRoomId,
   onCancel,
   onSubmit,
 }: {
@@ -92,12 +96,13 @@ export function HypothesisModal({
   fixedRoomId?: RoomId;
   defaultSuspectId?: SuspectId;
   defaultVectorId?: VectorId;
+  defaultRoomId?: RoomId;
   onCancel: () => void;
   onSubmit: (hypothesis: Hypothesis) => void;
 }) {
-  const [suspectId, setSuspectId] = useState<SuspectId>(defaultSuspectId ?? 'scarlet');
-  const [vectorId, setVectorId] = useState<VectorId>(defaultVectorId ?? 'badusb');
-  const [roomId, setRoomId] = useState<RoomId>(fixedRoomId ?? 'cpd');
+  const [suspectId, setSuspectId] = useState<SuspectId>(defaultSuspectId ?? SUSPECTS[0].id);
+  const [vectorId, setVectorId] = useState<VectorId>(defaultVectorId ?? VECTORS[0].id);
+  const [roomId, setRoomId] = useState<RoomId>(fixedRoomId ?? defaultRoomId ?? 'cpd');
 
   const isAccusation = mode === 'accusation';
 
@@ -105,6 +110,8 @@ export function HypothesisModal({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
       role="dialog"
+      tabIndex={-1}
+      ref={focusDialog}
       aria-modal="true"
       aria-labelledby="hyp-modal-title"
     >
@@ -126,8 +133,8 @@ export function HypothesisModal({
               </h2>
               <p className="text-xs text-slate-400">
                 {isAccusation
-                  ? 'Si fallas quedarás eliminado de moverte y ganar, aunque seguirás refutando a los demás.'
-                  : `Hipótesis en ${fixedRoomId ? ROOM_MAP[fixedRoomId].name : ''}. El sospechoso nombrado será trasladado a esta estancia.`}
+                  ? 'Solo hay una oportunidad: si fallas, dejas de mover y ya no puedes ganar, aunque sigues refutando.'
+                  : `Hipótesis en ${fixedRoomId ? ROOM_MAP[fixedRoomId].name : ''}. Si alguien juega con el sospechoso nombrado, su ficha vendrá aquí.`}
               </p>
             </div>
           </div>
@@ -227,7 +234,58 @@ export function HypothesisModal({
   );
 }
 
-/* --------------------- Refutation & Privacy Handoff ----------------------- */
+/* ---------------------------- Cambio de manos ----------------------------- */
+export function HandoffModal({ state, viewer, onReady }: { state: GameState; viewer: Player; onReady: () => void }) {
+  const ref = state.refutation;
+  const origin = ref ? state.players[ref.originPlayerIndex] : null;
+  const reason =
+    state.phase === 'refuting'
+      ? `Tienes que elegir en secreto qué carta enseñar a ${origin?.name}.`
+      : state.phase === 'showing_refutation'
+        ? 'Ya está la respuesta a tu sospecha.'
+        : 'Es tu turno. La pantalla mostrará tus cartas y tu libreta.';
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#060a12] p-4" role="dialog" tabIndex={-1} ref={focusDialog} aria-modal="true" aria-labelledby="handoff-title">
+      <div className="w-full max-w-md rounded-xl border border-amber-500/45 bg-[#0d1524] p-7 text-center shadow-2xl">
+        <SuspectIcon id={viewer.suspectId} className="mx-auto mb-3 h-14 w-14" />
+        <h2 id="handoff-title" className="font-display text-3xl font-bold text-slate-100">
+          Pasa el dispositivo a {viewer.name}
+        </h2>
+        <p className="mt-2 text-sm text-slate-400">{reason}</p>
+        <button
+          type="button"
+          onClick={onReady}
+          className="mt-6 inline-flex items-center gap-2 rounded-lg bg-amber-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-amber-500"
+        >
+          <Eye className="h-4 w-4" />
+          <span>Soy {viewer.name}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* --------------------------- Acusación fallida ---------------------------- */
+export function FailedAccusationModal({ player, hypothesis, onClose }: { player: Player; hypothesis: Hypothesis; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/85 p-4" role="dialog" tabIndex={-1} ref={focusDialog} aria-modal="true" aria-labelledby="failed-title">
+      <div className="w-full max-w-md rounded-xl border border-rose-500/50 bg-[#0d1524] p-6 text-center shadow-2xl">
+        <ShieldAlert className="mx-auto mb-3 h-10 w-10 text-rose-400" />
+        <h2 id="failed-title" className="font-display text-2xl font-bold text-slate-100">Acusación incorrecta</h2>
+        <p className="mt-2 text-sm text-slate-300">
+          El Archivo Cifrado no contiene {SUSPECT_MAP[hypothesis.suspectId].name} · {VECTOR_MAP[hypothesis.vectorId].name} ·{' '}
+          {ROOM_MAP[hypothesis.roomId].shortName}.
+        </p>
+        <p className="mt-2 text-sm text-slate-400">{player.name} ya no mueve ni puede ganar, pero sigue refutando.</p>
+        <button type="button" onClick={onClose} className="mt-5 rounded-lg bg-rose-600 px-6 py-2 text-sm font-semibold text-white hover:bg-rose-500">
+          Continuar
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------- Refutación ------------------------------- */
 export function RefutationModal({
   state,
   onChooseCard,
@@ -237,49 +295,19 @@ export function RefutationModal({
   onChooseCard: (cardId: CardId) => void;
   onDismissReveal: () => void;
 }) {
-  const [unlockedForKey, setUnlockedForKey] = useState<string>('');
   const ref = state.refutation;
   if (!ref) return null;
 
   const origin = state.players[ref.originPlayerIndex];
   const checker = state.players[ref.currentCheckerIndex];
-  const handoffKey = `${state.phase}_${state.turnNumber}_${ref.currentCheckerIndex}_${ref.revealedCardId ?? 'none'}`;
-  const isLocked = ref.needsPrivacyHandoff && unlockedForKey !== handoffKey;
-
   // Step 1: A human checker must pick a matching card to show secretly
   if (state.phase === 'refuting' && checker.isHuman) {
-    if (isLocked) {
-      return (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#060a12]/95 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md rounded-xl border border-amber-500/45 bg-[#0d1524] p-7 text-center shadow-2xl">
-            <Lock className="mx-auto mb-3 h-10 w-10 text-amber-400" />
-            <h2 className="font-display text-3xl font-bold text-slate-100">
-              Pasa el turno a {checker.name}
-            </h2>
-            <p className="mt-2 text-sm text-slate-400">
-              Debes elegir en secreto qué carta mostrar para refutar la sospecha de {origin.name}.
-            </p>
-            <button
-              type="button"
-              onClick={() => setUnlockedForKey(handoffKey)}
-              className="mt-6 inline-flex items-center gap-2 rounded-lg bg-amber-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-amber-500"
-            >
-              <Eye className="h-4 w-4" />
-              <span>Pulsa para ver</span>
-            </button>
-          </div>
-        </div>
-      );
-    }
-
     return (
       <div
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
         role="dialog"
+        tabIndex={-1}
+        ref={focusDialog}
         aria-modal="true"
       >
         <div className="w-full max-w-xl rounded-xl border border-amber-500/45 bg-[#0d1524] p-6 shadow-2xl">
@@ -326,6 +354,8 @@ export function RefutationModal({
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
           role="dialog"
+          tabIndex={-1}
+          ref={focusDialog}
           aria-modal="true"
         >
           <div className="w-full max-w-md rounded-xl border border-emerald-500/45 bg-[#0d1524] p-6 text-center shadow-2xl">
@@ -360,6 +390,8 @@ export function RefutationModal({
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
           role="dialog"
+          tabIndex={-1}
+          ref={focusDialog}
           aria-modal="true"
         >
           <div className="w-full max-w-md rounded-xl border border-sky-500/40 bg-[#0d1524] p-6 text-center shadow-2xl">
@@ -382,38 +414,12 @@ export function RefutationModal({
       );
     }
 
-    if (isLocked) {
-      return (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#060a12]/95 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md rounded-xl border border-sky-500/45 bg-[#0d1524] p-7 text-center shadow-2xl">
-            <Lock className="mx-auto mb-3 h-10 w-10 text-sky-400" />
-            <h2 className="font-display text-3xl font-bold text-slate-100">
-              Pasa el turno a {origin.name}
-            </h2>
-            <p className="mt-2 text-sm text-slate-400">
-              {refuter?.name} te ha enviado una pista confidencial.
-            </p>
-            <button
-              type="button"
-              onClick={() => setUnlockedForKey(handoffKey)}
-              className="mt-6 inline-flex items-center gap-2 rounded-lg bg-sky-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-sky-500"
-            >
-              <Eye className="h-4 w-4" />
-              <span>Pulsa para ver</span>
-            </button>
-          </div>
-        </div>
-      );
-    }
-
     return (
       <div
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
         role="dialog"
+        tabIndex={-1}
+        ref={focusDialog}
         aria-modal="true"
       >
         <div className="w-full max-w-md rounded-xl border border-sky-500/45 bg-[#0d1524] p-6 text-center shadow-2xl">
@@ -425,7 +431,7 @@ export function RefutationModal({
             {ref.revealedCardId && <ClueCard cardId={ref.revealedCardId} size="lg" revealAnim />}
           </div>
           <p className="mb-4 text-xs text-slate-400">
-            Recuerda marcarla como descartada en tu Libreta Forense.
+            Ya está anotada como descartada en tu libreta.
           </p>
           <button
             type="button"
@@ -460,6 +466,8 @@ export function GameOverModal({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
       role="dialog"
+      tabIndex={-1}
+      ref={focusDialog}
       aria-modal="true"
       aria-labelledby="gameover-title"
     >

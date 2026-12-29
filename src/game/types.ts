@@ -1,12 +1,12 @@
 export type CardCategory = 'suspect' | 'vector' | 'room';
 
 export type SuspectId =
-  | 'scarlet'
-  | 'root'
-  | 'proxy'
-  | 'kernel'
-  | 'firewall'
-  | 'cipher';
+  | 'vera'
+  | 'blas'
+  | 'nora'
+  | 'teo'
+  | 'olga'
+  | 'iris';
 
 export type VectorId =
   | 'badusb'
@@ -109,6 +109,25 @@ export type AchievementId =
   | 'passage_master'
   | 'case_closed';
 
+export interface AuditQuestion {
+  id: string;
+  roomId: RoomId;
+  difficulty: EducationLevel;
+  question: string;
+  options: [string, string, string];
+  correctIndex: 0 | 1 | 2;
+  explanation: string;
+}
+
+/** Pista de Auditoría abierta en pantalla */
+export interface ActiveAudit {
+  playerIndex: number;
+  questionId: string;
+  /** Orden en que se muestran las opciones */
+  order: number[];
+  selected: number | null;
+}
+
 export interface Player {
   id: string;
   index: number;
@@ -121,10 +140,10 @@ export interface Player {
   eliminated: boolean;
   notebook: PlayerNotebook;
   wasPulledIntoRoom: boolean; // Allows suggesting without moving on next turn
-  visitedRooms?: RoomId[];
-  auditBonusMove?: number;
-  auditCorrectCount?: number;
-  auditAnsweredCount?: number;
+  visitedRooms: RoomId[];
+  auditBonusMove: number;
+  auditCorrectCount: number;
+  auditAnsweredCount: number;
 }
 
 export interface Hypothesis {
@@ -139,7 +158,7 @@ export interface LogEntry {
   timestamp: number;
   actorName: string;
   actorSuspectId: SuspectId;
-  type: 'roll' | 'move' | 'passage' | 'suggestion' | 'refute' | 'no_refute' | 'accusation' | 'elimination' | 'victory' | 'system';
+  type: 'roll' | 'move' | 'passage' | 'suggestion' | 'pass' | 'refute' | 'no_refute' | 'accusation' | 'elimination' | 'victory' | 'system';
   message: string;
   details?: {
     suspectId?: SuspectId;
@@ -161,7 +180,6 @@ export type TurnPhase =
   | 'refuting'            // Clockwise refutation loop active
   | 'showing_refutation'  // Private reveal of the refuted card to the active player
   | 'awaiting_end_turn'   // After suggestion/refutation resolved, active player can accuse or end turn
-  | 'ai_thinking'         // Brief beat while AI acts
   | 'gameover';
 
 export interface RefutationState {
@@ -170,7 +188,6 @@ export interface RefutationState {
   currentCheckerIndex: number;
   checkedPlayerIndices: number[];
   matchingCardsForCurrent: CardId[];
-  needsPrivacyHandoff: boolean;
   refutedByPlayerIndex: number | null;
   revealedCardId: CardId | null;
   noOneRefuted: boolean;
@@ -196,6 +213,10 @@ export interface GameState {
   hasUsedPassageThisTurn: boolean;
   hasSuggestedThisTurn: boolean;
   refutation: RefutationState | null;
+  /** Destino hacia el que camina la ficha mientras dura la animación */
+  pendingMove: ReachableDestination | null;
+  audit: ActiveAudit | null;
+  usedAuditIds: string[];
   winnerPlayerIndex: number | null;
   finalAccusation: {
     playerIndex: number;
@@ -203,9 +224,9 @@ export interface GameState {
     correct: boolean;
   } | null;
   log: LogEntry[];
-  educationLevel?: EducationLevel;
-  auditChallengesEnabled?: boolean;
-  auditBonusApplied?: number;
+  educationLevel: EducationLevel;
+  auditChallengesEnabled: boolean;
+  auditBonusApplied: number;
   createdAt: number;
   updatedAt: number;
 }

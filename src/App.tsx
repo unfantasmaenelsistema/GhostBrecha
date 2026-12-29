@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -6,6 +6,7 @@ import {
   Bot,
   CreditCard,
   Dices,
+  EyeOff,
   GraduationCap,
   History,
   Play,
@@ -21,38 +22,41 @@ import { BlueprintBoard } from './components/BlueprintBoard';
 import { DiceFace, SuspectIcon } from './components/CardVisuals';
 import { DetectiveNotebook } from './components/DetectiveNotebook';
 import { AuditChallengeModal, DossierModal } from './components/EducationModals';
-import { GameOverModal, HypothesisModal, MyCardsModal, RefutationModal } from './components/GameModals';
+import {
+  FailedAccusationModal,
+  GameOverModal,
+  HandoffModal,
+  HypothesisModal,
+  MyCardsModal,
+  RefutationModal,
+} from './components/GameModals';
 import { GuidePanel } from './components/GuidePanel';
 import { SetupModal } from './components/SetupModal';
 import { audioEngine } from './game/audio';
-import { ROOM_MAP, SUSPECTS, SUSPECT_MAP } from './game/data';
+import { ROOMS, ROOM_MAP, SUSPECTS, SUSPECT_MAP } from './game/data';
+import { ACHIEVEMENTS, loadUnlockedAchievements, unlockAchievement } from './game/education';
 import {
-  ACHIEVEMENTS,
-  AuditQuestion,
-  loadUnlockedAchievements,
-  pickAuditQuestion,
-  unlockAchievement,
-} from './game/education';
-import {
+  aiStep,
+  answerAudit,
   applyAccusation,
   applyDiceRoll,
-  applyMove,
   applyRefutationChoice,
   applySecretPassage,
-  chooseAIHypothesis,
-  chooseAIMove,
-  chooseAIRefutationCard,
+  beginMove,
   clearSavedGame,
+  closeAudit,
   createInitialGame,
   dismissRefutationReveal,
   endTurn,
-  getAIDeducedSolution,
+  finishMove,
+  getAIUnknowns,
+  getPrivateViewer,
+  isAITurn,
   loadGameFromStorage,
-  recordAuditChallengeResult,
   rollTwoDice,
   saveGameToStorage,
-  shouldAIUseSecretPassage,
   startSuggestion,
+  stepTowards,
   updatePlayerNotebook,
 } from './game/engine';
 import {
@@ -63,509 +67,286 @@ import {
   GameState,
   GridPos,
   Hypothesis,
-  NotebookMark,
   PlayerConfig,
-  ReachableDestination,
+  RoomId,
 } from './game/types';
 
 type SideTab = 'notebook' | 'log' | 'players' | 'guide';
 
-function buildAutostartConfigs(): PlayerConfig[] {
-  return [
-    { name: 'Agente Scarlet', suspectId: 'scarlet', isHuman: true },
-    { name: 'Coronel Root', suspectId: 'root', isHuman: false },
-    { name: 'Sra. Proxy', suspectId: 'proxy', isHuman: false },
-    { name: 'Sr. Kernel', suspectId: 'kernel', isHuman: false },
-  ];
+const HOUSE_URL = 'https://www.unfantasmaenelsistema.com/';
+const REPO_URL = 'https://github.com/unfantasmaenelsistema/GhostBrecha';
+const STEP_MS = 130;
+
+/** Lo que tarda la CPU en decidir. Los resultados públicos se dejan más tiempo en pantalla. */
+function aiDelay(state: GameState): number {
+  if (state.phase !== 'showing_refutation') return 700;
+  return state.refutation?.noOneRefuted ? 4000 : 2000;
+}
+
+/** Con una sola persona la pantalla siempre es suya; con varias hay que confirmar quién mira. */
+function soleHuman(state: GameState): number | null {
+  const humans = state.players.filter((p) => p.isHuman);
+  return humans.length === 1 ? humans[0].index : null;
 }
 
 export default function App() {
   const [screen, setScreen] = useState<AppScreen>('title');
-  const [gameState, setGameState] = useState<GameState | null>(null);
-  const [savedGame, setSavedGame] = useState<GameState | null>(null);
+  const [gameState, setGameState] = useState<GameState | null>(loadGameFromStorage);
+  const stateRef = useRef(gameState);
+  /** Persona que tiene el dispositivo: solo se enseñan sus cartas y su libreta */
+  const [seat, setSeat] = useState<number | null>(null);
   const [sideTab, setSideTab] = useState<SideTab>('notebook');
   const [showHandModal, setShowHandModal] = useState(false);
   const [hypothesisModal, setHypothesisModal] = useState<'suggestion' | 'accusation' | null>(null);
   const [activeDossierCardId, setActiveDossierCardId] = useState<CardId | null>(null);
-  const [activeAuditQuestion, setActiveAuditQuestion] = useState<{
-    playerIndex: number;
-    question: AuditQuestion;
-  } | null>(null);
-  const [unlockedAchievements, setUnlockedAchievements] = useState<AchievementId[]>(() =>
-    loadUnlockedAchievements()
-  );
+  const [failedAccusation, setFailedAccusation] = useState<{ playerIndex: number; hypothesis: Hypothesis } | null>(null);
+  const [unlockedAchievements, setUnlockedAchievements] = useState<AchievementId[]>(loadUnlockedAchievements);
+  const achievementsRef = useRef(unlockedAchievements);
   const [achievementToast, setAchievementToast] = useState<string | null>(null);
   const [isRolling, setIsRolling] = useState(false);
   const [animatedPos, setAnimatedPos] = useState<{ playerIndex: number; pos: GridPos } | null>(null);
   const [muted, setMuted] = useState(() => audioEngine.isMuted());
-
-  const stepTimerRef = useRef<number | null>(null);
-  const aiTimerRef = useRef<number | null>(null);
-  const rollTimerRef = useRef<number | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
 
   const grantAchievement = useCallback((id: AchievementId) => {
-    setUnlockedAchievements((prev) => {
-      const result = unlockAchievement(prev, id);
-      if (result.newlyUnlocked) {
-        const meta = ACHIEVEMENTS.find((a) => a.id === id);
-        if (meta) {
-          setAchievementToast(`Logro desbloqueado: ${meta.title}`);
-          if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-          toastTimerRef.current = window.setTimeout(() => {
-            setAchievementToast(null);
-          }, 3600);
-        }
-      }
-      return result.list;
-    });
+    const result = unlockAchievement(achievementsRef.current, id);
+    if (!result.newlyUnlocked) return;
+    achievementsRef.current = result.list;
+    setUnlockedAchievements(result.list);
+    setAchievementToast(`Logro desbloqueado: ${ACHIEVEMENTS.find((a) => a.id === id)!.title}`);
   }, []);
 
-  const clearTimers = useCallback(() => {
-    if (stepTimerRef.current !== null) {
-      window.clearTimeout(stepTimerRef.current);
-      stepTimerRef.current = null;
-    }
-    if (aiTimerRef.current !== null) {
-      window.clearTimeout(aiTimerRef.current);
-      aiTimerRef.current = null;
-    }
-    if (rollTimerRef.current !== null) {
-      window.clearTimeout(rollTimerRef.current);
-      rollTimerRef.current = null;
-    }
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
-  }, []);
-
-  // Load saved game & support ?autostart=1
   useEffect(() => {
-    const existing = loadGameFromStorage();
-    setSavedGame(existing);
+    if (!achievementToast) return;
+    const t = window.setTimeout(() => setAchievementToast(null), 3600);
+    return () => window.clearTimeout(t);
+  }, [achievementToast]);
 
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
-      const fresh = createInitialGame(buildAutostartConfigs());
-      setGameState(fresh);
-      setScreen('playing');
-    }
-    return () => clearTimers();
-  }, [clearTimers]);
-
-  // Mirror state machine to body dataset for clarity & testability
-  useEffect(() => {
-    if (screen !== 'playing' || !gameState) {
-      document.body.dataset.state = 'title';
-    } else if (gameState.phase === 'gameover') {
-      document.body.dataset.state = 'gameover';
-    } else {
-      document.body.dataset.state = 'playing';
-    }
-  }, [screen, gameState]);
-
-  // Auto-save gameState to localStorage
-  useEffect(() => {
-    if (screen === 'playing' && gameState) {
-      saveGameToStorage(gameState);
-      setSavedGame(gameState);
-    }
-  }, [screen, gameState]);
-
-  // Auto-scroll log to bottom when new entries arrive
-  useEffect(() => {
-    if (sideTab === 'log' && logEndRef.current) {
-      logEndRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [gameState?.log.length, sideTab]);
-
-  // Keyboard shortcuts on title screen
-  useEffect(() => {
-    if (screen !== 'title') return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        if (savedGame) {
-          handleContinueSaved();
-        } else {
-          setScreen('setup');
+  /** Sonidos y logros que corresponden a lo que acaba de pasar */
+  const playEffects = useCallback(
+    (prev: GameState, next: GameState) => {
+      const actor = prev.players[prev.activePlayerIndex];
+      for (const entry of next.log.slice(prev.log.length)) {
+        if (entry.type === 'roll' && !actor.isHuman) audioEngine.playDiceRoll();
+        else if (entry.type === 'refute') audioEngine.playClueReveal();
+        else if (entry.type === 'no_refute') audioEngine.playNoRefute();
+        else if (entry.type === 'accusation') audioEngine.playAccusationSuspense();
+        else if (entry.type === 'elimination') audioEngine.playElimination();
+        else if (entry.type === 'passage') {
+          audioEngine.playSecretPassage();
+          if (actor.isHuman) grantAchievement('passage_master');
+        } else if (entry.type === 'victory') {
+          audioEngine.playVictory();
+          if (actor.isHuman) grantAchievement('case_closed');
         }
       }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
-
-  const handleToggleMute = () => {
-    setMuted(audioEngine.toggleMute());
-  };
-
-  const handleStartNewGame = (
-    configs: PlayerConfig[],
-    options?: { educationLevel: EducationLevel; auditChallengesEnabled: boolean }
-  ) => {
-    clearTimers();
-    audioEngine.playClick();
-    const fresh = createInitialGame(configs, Math.random, options);
-    setAnimatedPos(null);
-    setShowHandModal(false);
-    setHypothesisModal(null);
-    setActiveDossierCardId(null);
-    setActiveAuditQuestion(null);
-    setGameState(fresh);
-    setScreen('playing');
-  };
-
-  const handleOpenDossier = useCallback(
-    (cardId: CardId) => {
-      audioEngine.playClick();
-      setActiveDossierCardId(cardId);
-      grantAchievement('first_dossier');
+      if (next.audit && next.audit.selected !== null && prev.audit?.selected === null) {
+        const { playerIndex } = next.audit;
+        const correct = next.players[playerIndex].auditCorrectCount;
+        if (correct > prev.players[playerIndex].auditCorrectCount) {
+          audioEngine.playClueReveal();
+          grantAchievement('first_audit');
+          if (correct >= 3) grantAchievement('blue_team_shield');
+        } else audioEngine.playClick();
+      }
+      if (next.finalAccusation && next.finalAccusation !== prev.finalAccusation && !next.finalAccusation.correct) {
+        setFailedAccusation(next.finalAccusation);
+      }
     },
     [grantAchievement]
   );
 
-  const handleContinueSaved = () => {
-    if (!savedGame) return;
-    clearTimers();
-    audioEngine.playClick();
+  /** Único punto por el que cambia la partida: así cada efecto ocurre una sola vez */
+  const update = useCallback(
+    (change: (state: GameState) => GameState) => {
+      const prev = stateRef.current;
+      if (!prev) return;
+      const next = change(prev);
+      if (next === prev) return;
+      stateRef.current = next;
+      setGameState(next);
+      playEffects(prev, next);
+    },
+    [playEffects]
+  );
+
+  const closeWindows = () => {
     setAnimatedPos(null);
+    setIsRolling(false);
     setShowHandModal(false);
     setHypothesisModal(null);
     setActiveDossierCardId(null);
-    setActiveAuditQuestion(null);
-    setGameState(savedGame);
+    setFailedAccusation(null);
+  };
+
+  const playing = screen === 'playing' && gameState !== null;
+  const phase = gameState?.phase;
+
+  useEffect(() => {
+    if (!playing) return;
+    if (gameState.phase === 'gameover') clearSavedGame();
+    else saveGameToStorage(gameState);
+  }, [playing, gameState]);
+
+  useEffect(() => {
+    if (sideTab === 'log') logEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [gameState?.log.length, sideTab]);
+
+  const viewer = playing ? getPrivateViewer(gameState) : null;
+  const needsHandoff = viewer !== null && viewer !== seat && !failedAccusation;
+  const reading = showHandModal || activeDossierCardId !== null || failedAccusation !== null;
+
+  const handleStartNewGame = (
+    configs: PlayerConfig[],
+    options: { educationLevel: EducationLevel; auditChallengesEnabled: boolean }
+  ) => {
+    audioEngine.playClick();
+    const fresh = createInitialGame(configs, Math.random, options);
+    closeWindows();
+    stateRef.current = fresh;
+    setGameState(fresh);
+    setSeat(soleHuman(fresh));
+    setSideTab('notebook');
     setScreen('playing');
   };
 
-  const handleRestartPrompt = () => {
-    clearTimers();
-    clearSavedGame();
-    setSavedGame(null);
-    setHypothesisModal(null);
-    setShowHandModal(false);
-    setActiveDossierCardId(null);
-    setActiveAuditQuestion(null);
-    setScreen('setup');
-  };
-
-  // Animated step-by-step token movement along BFS path
-  const animateMoveToTarget = useCallback(
-    (stateSnapshot: GameState, target: ReachableDestination) => {
-      const playerIndex = stateSnapshot.activePlayerIndex;
-      const actor = stateSnapshot.players[playerIndex];
-      const isNewRoomForHuman =
-        actor.isHuman &&
-        target.roomId !== null &&
-        (stateSnapshot.auditChallengesEnabled ?? true) &&
-        !(actor.visitedRooms ?? []).includes(target.roomId);
-
-      const path = target.path.length > 0 ? target.path : [{ x: target.x, y: target.y }];
-      setGameState((prev) => (prev ? { ...prev, phase: 'animating_move', reachableTargets: [] } : prev));
-
-      let step = 0;
-      const walk = () => {
-        if (step < path.length) {
-          setAnimatedPos({ playerIndex, pos: path[step] });
-          if (step === path.length - 1 && target.roomId !== null) {
-            audioEngine.playDoorOpen();
-          } else {
-            audioEngine.playFootstep(step);
-          }
-          step++;
-          stepTimerRef.current = window.setTimeout(walk, 130);
-        } else {
-          setAnimatedPos(null);
-          setGameState((prev) => (prev ? applyMove(prev, target) : prev));
-          if (isNewRoomForHuman && target.roomId !== null) {
-            const q = pickAuditQuestion(target.roomId, stateSnapshot.educationLevel ?? 'basico');
-            setActiveAuditQuestion({ playerIndex, question: q });
-          }
-        }
-      };
-      walk();
-    },
-    []
-  );
-
-  const handleRollDice = useCallback(() => {
-    if (!gameState || gameState.phase !== 'awaiting_roll' || isRolling) return;
-    setIsRolling(true);
-    audioEngine.playDiceRoll();
-    const dice = rollTwoDice();
-    rollTimerRef.current = window.setTimeout(() => {
-      setIsRolling(false);
-      setGameState((prev) => (prev ? applyDiceRoll(prev, dice) : prev));
-    }, 460);
-  }, [gameState, isRolling]);
-
-  const handleSecretPassage = useCallback(() => {
-    if (!gameState || gameState.phase !== 'awaiting_roll') return;
-    const active = gameState.players[gameState.activePlayerIndex];
-    const destRoomId = active.roomId ? ROOM_MAP[active.roomId].secretPassageTo : undefined;
-    const isNewRoomForHuman =
-      active.isHuman &&
-      destRoomId !== undefined &&
-      (gameState.auditChallengesEnabled ?? true) &&
-      !(active.visitedRooms ?? []).includes(destRoomId);
-
-    audioEngine.playSecretPassage();
-    setGameState((prev) => (prev ? applySecretPassage(prev) : prev));
-    if (active.isHuman) {
-      grantAchievement('passage_master');
-    }
-    if (isNewRoomForHuman && destRoomId) {
-      const q = pickAuditQuestion(destRoomId, gameState.educationLevel ?? 'basico');
-      setActiveAuditQuestion({ playerIndex: gameState.activePlayerIndex, question: q });
-    }
-  }, [gameState, grantAchievement]);
-
-  const handleAuditComplete = (correct: boolean) => {
-    if (!activeAuditQuestion) return;
-    const { playerIndex, question } = activeAuditQuestion;
-    setActiveAuditQuestion(null);
-    if (correct) {
-      audioEngine.playClueReveal();
-      grantAchievement('first_audit');
-    } else {
-      audioEngine.playClick();
-    }
-    setGameState((prev) => {
-      if (!prev) return prev;
-      const next = recordAuditChallengeResult(prev, playerIndex, question.roomId, correct);
-      if ((next.players[playerIndex].auditCorrectCount ?? 0) >= 3) {
-        grantAchievement('blue_team_shield');
-      }
-      return next;
-    });
-  };
-
-  const handleSubmitSuggestion = (hypothesis: Hypothesis) => {
-    setHypothesisModal(null);
-    audioEngine.playClick();
-    setGameState((prev) => {
-      if (!prev) return prev;
-      const next = startSuggestion(prev, hypothesis);
-      if (next.phase === 'showing_refutation' && next.refutation?.noOneRefuted) {
-        audioEngine.playNoRefute();
-      }
-      return next;
-    });
-  };
-
-  const handleSubmitAccusation = (hypothesis: Hypothesis) => {
-    setHypothesisModal(null);
-    audioEngine.playAccusationSuspense();
-    setGameState((prev) => {
-      if (!prev) return prev;
-      const next = applyAccusation(prev, hypothesis);
-      if (next.phase === 'gameover' && next.winnerPlayerIndex !== null) {
-        audioEngine.playVictory();
-        if (next.players[next.winnerPlayerIndex].isHuman) {
-          grantAchievement('case_closed');
-        }
-      } else {
-        audioEngine.playElimination();
-      }
-      return next;
-    });
-  };
-
-  const handleRefutationChoice = (cardId: CardId) => {
-    audioEngine.playClueReveal();
-    setGameState((prev) => (prev ? applyRefutationChoice(prev, cardId) : prev));
-  };
-
-  const handleDismissReveal = () => {
-    audioEngine.playClick();
-    setGameState((prev) => (prev ? dismissRefutationReveal(prev) : prev));
-  };
-
-  const handleEndTurn = () => {
-    audioEngine.playClick();
-    setGameState((prev) => (prev ? endTurn(prev) : prev));
-  };
-
-  const handleChangeMark = (cardId: CardId, mark: NotebookMark) => {
+  const handleContinueSaved = () => {
     if (!gameState) return;
     audioEngine.playClick();
-    const targetIdx = currentNotebookOwnerIndex;
-    setGameState((prev) => (prev ? updatePlayerNotebook(prev, targetIdx, cardId, { mark }) : prev));
+    closeWindows();
+    setSeat(soleHuman(gameState));
+    setScreen('playing');
   };
 
-  const handleChangeNote = (cardId: CardId, note: string) => {
-    if (!gameState) return;
-    const targetIdx = currentNotebookOwnerIndex;
-    setGameState((prev) => (prev ? updatePlayerNotebook(prev, targetIdx, cardId, { note }) : prev));
+  const handleLeaveFinished = (next: AppScreen) => {
+    closeWindows();
+    stateRef.current = null;
+    setGameState(null);
+    setScreen(next);
   };
 
-  // ------------------------- AI Turn & Refutation Driver -------------------------
+  const handleOpenDossier = (cardId: CardId) => {
+    audioEngine.playClick();
+    setActiveDossierCardId(cardId);
+    grantAchievement('first_dossier');
+  };
+
+  // Tirada de una persona: los dados giran un momento antes de saber el resultado
   useEffect(() => {
-    if (
-      screen !== 'playing' ||
-      !gameState ||
-      gameState.phase === 'gameover' ||
-      gameState.phase === 'animating_move' ||
-      activeAuditQuestion !== null
-    ) {
-      return;
-    }
+    if (!isRolling || !playing) return;
+    const t = window.setTimeout(() => {
+      setIsRolling(false);
+      update((s) => (s.phase === 'awaiting_roll' ? applyDiceRoll(s, rollTwoDice()) : s));
+    }, 460);
+    return () => window.clearTimeout(t);
+  }, [isRolling, playing, update]);
 
-    // Case 1: AI must refute someone else's suggestion
-    if (gameState.phase === 'refuting' && gameState.refutation) {
-      const checker = gameState.players[gameState.refutation.currentCheckerIndex];
-      if (!checker.isHuman) {
-        aiTimerRef.current = window.setTimeout(() => {
-          const card = chooseAIRefutationCard(gameState.refutation!.matchingCardsForCurrent);
-          audioEngine.playClueReveal();
-          setGameState((prev) => (prev ? applyRefutationChoice(prev, card) : prev));
-        }, 650);
-        return () => {
-          if (aiTimerRef.current !== null) window.clearTimeout(aiTimerRef.current);
-        };
+  const handleRollDice = () => {
+    if (isRolling) return;
+    audioEngine.playDiceRoll();
+    setIsRolling(true);
+  };
+
+  // La ficha camina casilla a casilla. Si se recarga a mitad, vuelve a empezar el recorrido.
+  const pendingMove = gameState?.pendingMove ?? null;
+  useEffect(() => {
+    if (!playing || phase !== 'animating_move' || !pendingMove) return;
+    const playerIndex = stateRef.current!.activePlayerIndex;
+    const { path } = pendingMove;
+    let step = 0;
+    let timer = 0;
+    const walk = () => {
+      if (step >= path.length) {
+        setAnimatedPos(null);
+        update(finishMove);
+        return;
       }
-      return;
-    }
-
-    // Case 2: Active player is AI
-    const active = gameState.players[gameState.activePlayerIndex];
-    if (active.isHuman) return;
-
-    if (gameState.phase === 'awaiting_roll') {
-      aiTimerRef.current = window.setTimeout(() => {
-        // Check if AI has deduced exact solution
-        const deduced = getAIDeducedSolution(active);
-        if (deduced) {
-          audioEngine.playAccusationSuspense();
-          setGameState((prev) => {
-            if (!prev) return prev;
-            const next = applyAccusation(prev, deduced);
-            if (next.phase === 'gameover' && next.winnerPlayerIndex !== null) {
-              audioEngine.playVictory();
-            } else {
-              audioEngine.playElimination();
-            }
-            return next;
-          });
-          return;
-        }
-
-        // Stay and suggest if pulled into room?
-        if (active.wasPulledIntoRoom && active.roomId && !gameState.hasSuggestedThisTurn) {
-          const hyp = chooseAIHypothesis(active, active.roomId);
-          setGameState((prev) => (prev ? startSuggestion(prev, hyp) : prev));
-          return;
-        }
-
-        // Use secret passage if destination room is still unknown
-        if (shouldAIUseSecretPassage(active)) {
-          audioEngine.playSecretPassage();
-          setGameState((prev) => (prev ? applySecretPassage(prev) : prev));
-          return;
-        }
-
-        // Otherwise roll dice
-        audioEngine.playDiceRoll();
-        const dice = rollTwoDice();
-        setGameState((prev) => (prev ? applyDiceRoll(prev, dice) : prev));
-      }, 700);
-    } else if (gameState.phase === 'moving') {
-      aiTimerRef.current = window.setTimeout(() => {
-        if (gameState.reachableTargets.length === 0) {
-          setGameState((prev) => (prev ? endTurn(prev) : prev));
-          return;
-        }
-        const target = chooseAIMove(active, gameState.reachableTargets);
-        animateMoveToTarget(gameState, target);
-      }, 650);
-    } else if (gameState.phase === 'awaiting_suggestion') {
-      aiTimerRef.current = window.setTimeout(() => {
-        if (active.roomId && !gameState.hasSuggestedThisTurn) {
-          const hyp = chooseAIHypothesis(active, active.roomId);
-          setGameState((prev) => {
-            if (!prev) return prev;
-            const next = startSuggestion(prev, hyp);
-            if (next.phase === 'showing_refutation' && next.refutation?.noOneRefuted) {
-              audioEngine.playNoRefute();
-            }
-            return next;
-          });
-        } else {
-          setGameState((prev) => (prev ? endTurn(prev) : prev));
-        }
-      }, 700);
-    } else if (gameState.phase === 'showing_refutation') {
-      aiTimerRef.current = window.setTimeout(() => {
-        setGameState((prev) => (prev ? dismissRefutationReveal(prev) : prev));
-      }, 1100);
-    } else if (gameState.phase === 'awaiting_end_turn') {
-      aiTimerRef.current = window.setTimeout(() => {
-        const deduced = getAIDeducedSolution(active);
-        if (deduced) {
-          audioEngine.playAccusationSuspense();
-          setGameState((prev) => {
-            if (!prev) return prev;
-            const next = applyAccusation(prev, deduced);
-            if (next.phase === 'gameover' && next.winnerPlayerIndex !== null) {
-              audioEngine.playVictory();
-            } else {
-              audioEngine.playElimination();
-            }
-            return next;
-          });
-          return;
-        }
-        setGameState((prev) => (prev ? endTurn(prev) : prev));
-      }, 600);
-    }
-
-    return () => {
-      if (aiTimerRef.current !== null) window.clearTimeout(aiTimerRef.current);
+      setAnimatedPos({ playerIndex, pos: path[step] });
+      if (step === path.length - 1 && pendingMove.roomId !== null) audioEngine.playDoorOpen();
+      else audioEngine.playFootstep(step);
+      step++;
+      timer = window.setTimeout(walk, STEP_MS);
     };
-  }, [screen, gameState, activeAuditQuestion, animateMoveToTarget]);
+    walk();
+    return () => window.clearTimeout(timer);
+  }, [playing, phase, pendingMove, update]);
+
+  // La CPU decide paso a paso y espera mientras alguien lee una ficha o sus cartas
+  const aiReady = playing && !reading && isAITurn(gameState);
+  const aiKey = gameState ? `${gameState.turnNumber}/${phase}/${gameState.log.length}` : '';
+  useEffect(() => {
+    if (!aiReady) return;
+    const t = window.setTimeout(() => update((s) => aiStep(s)), aiDelay(stateRef.current!));
+    return () => window.clearTimeout(t);
+  }, [aiReady, aiKey, update]);
+
+  // Escape cierra la ventana de encima
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || (e.target as HTMLElement).tagName === 'INPUT') return;
+      if (activeDossierCardId) setActiveDossierCardId(null);
+      else if (showHandModal) setShowHandModal(false);
+      else if (hypothesisModal) setHypothesisModal(null);
+      else if (screen === 'setup') setScreen('title');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeDossierCardId, showHandModal, hypothesisModal, screen]);
 
   const activePlayer = gameState ? gameState.players[gameState.activePlayerIndex] : null;
   const activeIsHuman = Boolean(activePlayer?.isHuman);
-
-  // Notebook shows active human player's notebook, or first human player's notebook while AI acts
-  const currentNotebookOwnerIndex = useMemo(() => {
-    if (!gameState) return 0;
-    const active = gameState.players[gameState.activePlayerIndex];
-    if (active.isHuman) return active.index;
-    const firstHuman = gameState.players.find((p) => p.isHuman);
-    return firstHuman ? firstHuman.index : 0;
-  }, [gameState]);
-
-  const notebookPlayer = gameState ? gameState.players[currentNotebookOwnerIndex] : null;
+  const notebookPlayer = gameState && seat !== null ? gameState.players[seat] : null;
   const currentRoom = activePlayer?.roomId ? ROOM_MAP[activePlayer.roomId] : null;
   const canUsePassage =
-    Boolean(activeIsHuman) &&
-    gameState?.phase === 'awaiting_roll' &&
-    Boolean(currentRoom?.secretPassageTo) &&
-    !gameState?.hasUsedPassageThisTurn;
-
+    activeIsHuman && !isRolling && phase === 'awaiting_roll' && Boolean(currentRoom?.secretPassageTo);
   const canSuggestHere =
-    Boolean(activeIsHuman) &&
-    Boolean(activePlayer?.roomId) &&
+    activeIsHuman &&
+    !isRolling &&
+    currentRoom !== null &&
     !gameState?.hasSuggestedThisTurn &&
-    (gameState?.phase === 'awaiting_suggestion' ||
-      (gameState?.phase === 'awaiting_roll' && Boolean(activePlayer?.wasPulledIntoRoom)));
+    (phase === 'awaiting_suggestion' || (phase === 'awaiting_roll' && Boolean(activePlayer?.wasPulledIntoRoom)));
+  const canAccuse =
+    activeIsHuman &&
+    !isRolling &&
+    (phase === 'awaiting_roll' || phase === 'awaiting_suggestion' || phase === 'awaiting_end_turn');
+  const humanMoving = activeIsHuman && phase === 'moving';
+  const unknowns = activePlayer && hypothesisModal ? getAIUnknowns(activePlayer) : null;
+
+  const moveTowards = (roomId: RoomId) =>
+    update((s) => {
+      const target = stepTowards(s.reachableTargets, roomId);
+      return target ? beginMove(s, target) : s;
+    });
+
+  const dialogOpen =
+    screen === 'setup' ||
+    (playing &&
+      (needsHandoff ||
+        reading ||
+        hypothesisModal !== null ||
+        gameState.audit !== null ||
+        (phase === 'refuting' && viewer !== null) ||
+        phase === 'showing_refutation' ||
+        phase === 'gameover'));
 
   return (
-    <div className="cyber-tabletop-bg flex h-screen w-screen flex-col overflow-hidden text-slate-100 lg:flex-row">
+    <div className="cyber-tabletop-bg flex min-h-dvh w-full flex-col text-slate-100 lg:h-dvh lg:flex-row lg:overflow-hidden">
       {/* Main Architectural Board Viewport */}
-      <main className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+      <main
+        inert={dialogOpen}
+        className={`cyber-tabletop-bg flex items-center justify-center overflow-hidden ${
+          screen === 'playing'
+            ? 'sticky top-0 z-10 h-[min(82vw,55dvh)] shrink-0 lg:static lg:h-auto lg:min-h-0 lg:flex-1 lg:shrink'
+            : 'h-dvh flex-1'
+        }`}
+      >
         <BlueprintBoard
           gameState={screen === 'playing' ? gameState : null}
           animatedPos={animatedPos}
           onSelectTarget={(target) => {
-            if (gameState && activeIsHuman && gameState.phase === 'moving') {
-              animateMoveToTarget(gameState, target);
-            }
+            if (humanMoving) update((s) => beginMove(s, target));
           }}
-          onUseSecretPassage={handleSecretPassage}
+          onUseSecretPassage={() => update(applySecretPassage)}
           canClickPassage={canUsePassage}
           isTitleMode={screen !== 'playing'}
         />
@@ -574,33 +355,18 @@ export default function App() {
         {screen === 'title' && (
           <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060b13]/72 p-4">
             <div className="w-full max-w-lg rounded-2xl border border-sky-400/35 bg-[#0b1322]/95 p-8 text-center shadow-[0_28px_80px_rgba(0,0,0,0.85)]">
-              {/* Custom inline SVG shield-envelope emblem */}
-              <svg viewBox="0 0 288 60" className="mx-auto mb-2 h-14 w-auto" aria-hidden="true">
-                <path
-                  d="M26 7L46 14.5V29.5C46 41.2 37.5 49.8 26 53.5C14.5 49.8 6 41.2 6 29.5V14.5L26 7Z"
-                  fill="#0f1d32"
-                  stroke="#38bdf8"
-                  strokeWidth="2.2"
-                />
-                <circle cx="26" cy="27.5" r="8.5" fill="none" stroke="#f59e0b" strokeWidth="2.2" />
-                <path d="M32 33.5L37.5 39" stroke="#f59e0b" strokeWidth="2.6" strokeLinecap="round" />
-                <circle cx="26" cy="27.5" r="2.6" fill="#e11d48" />
-                <text x="60" y="34" fontFamily="Barlow Condensed, sans-serif" fontSize="34" fontWeight="700" fill="#f8fafc" letterSpacing="2">
-                  CIBERCLUEDO
-                </text>
-                <text x="61" y="49" fontFamily="IBM Plex Mono, monospace" fontSize="10" fill="#7dd3fc" letterSpacing="1.6">
-                  BRECHA EN LA CORPORACIÓN
-                </text>
-              </svg>
-
+              <a href={HOUSE_URL} target="_blank" rel="noreferrer" aria-label="Un Fantasma en el Sistema">
+                <img src="./logo.png" alt="" className="mx-auto h-20 w-20" />
+              </a>
+              <h1 className="mt-3 font-display text-5xl font-bold tracking-wide text-slate-50">GhostBrecha</h1>
               <p className="mx-auto mt-3 max-w-sm text-sm leading-relaxed text-slate-300">
-                Deducción clásica en un plano de seguridad 24×25. Identifica al culpable, el vector de ataque y la estancia comprometida.
+                Alguien ha abierto una brecha en la sede. Averigua quién fue, qué ataque usó y desde qué estancia.
               </p>
 
               <div className="mt-6 flex flex-col items-center gap-3">
                 <button
                   type="button"
-                  data-start="true"
+                  autoFocus
                   onClick={() => {
                     audioEngine.playClick();
                     setScreen('setup');
@@ -611,47 +377,51 @@ export default function App() {
                   <span>Nueva partida</span>
                 </button>
 
-                {savedGame && savedGame.phase !== 'gameover' && (
+                {gameState && (
                   <button
                     type="button"
                     onClick={handleContinueSaved}
                     className="flex w-full max-w-xs items-center justify-center gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-6 py-2.5 text-sm font-semibold text-amber-200 transition-colors hover:bg-amber-500/20"
                   >
                     <RotateCcw className="h-4 w-4" />
-                    <span>Continuar partida (Turno {savedGame.turnNumber})</span>
+                    <span>Continuar partida (turno {gameState.turnNumber})</span>
                   </button>
                 )}
               </div>
 
-              <div className="mt-6 flex items-center justify-center gap-3 border-t border-slate-800 pt-4 font-mono text-[11px] text-slate-400">
-                <span>6 Sospechosos</span>
-                <span aria-hidden="true">·</span>
-                <span>6 Vectores</span>
-                <span aria-hidden="true">·</span>
-                <span>9 Estancias</span>
-              </div>
+              <p className="mt-6 border-t border-slate-800 pt-4 text-xs text-slate-400">
+                De 3 a 6 jugadores, personas o CPU ·{' '}
+                <a href={HOUSE_URL} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline">
+                  Un Fantasma en el Sistema
+                </a>{' '}
+                ·{' '}
+                <a href={REPO_URL} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline">
+                  Código
+                </a>
+              </p>
             </div>
           </div>
         )}
       </main>
 
       {/* Right Docked HUD & Libreta Forense Panel */}
-      {screen === 'playing' && gameState && activePlayer && notebookPlayer && (
-        <aside className="flex h-[46vh] w-full shrink-0 flex-col border-t border-sky-400/20 bg-[#0b1220] lg:h-full lg:w-[376px] lg:border-l lg:border-t-0">
+      {screen === 'playing' && gameState && activePlayer && (
+        <aside inert={dialogOpen} className="flex w-full shrink-0 flex-col border-t border-sky-400/20 bg-[#0b1220] lg:h-full lg:w-[376px] lg:border-l lg:border-t-0">
           {/* Compact Top HUD Header */}
           <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5">
-            <div className="min-w-0">
-              <div className="font-display text-lg font-bold tracking-wide text-slate-100">
-                CIBERCLUEDO
-              </div>
-              <div className="font-mono text-[11px] text-slate-400 tabular-nums">
-                Turno {gameState.turnNumber} · {gameState.players.length} jugadores
-              </div>
-            </div>
+            <a href={HOUSE_URL} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-2.5">
+              <img src="./logo.png" alt="Un Fantasma en el Sistema" className="h-9 w-9" />
+              <span>
+                <span className="block font-display text-lg leading-tight font-bold tracking-wide text-slate-100">GhostBrecha</span>
+                <span className="block font-mono text-[11px] text-slate-400 tabular-nums">
+                  Turno {gameState.turnNumber} · {gameState.players.length} jugadores
+                </span>
+              </span>
+            </a>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleToggleMute}
+                onClick={() => setMuted(audioEngine.toggleMute())}
                 className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-700/80 bg-[#10192b] text-slate-300 hover:border-sky-400/60 hover:text-sky-300"
                 aria-label={muted ? 'Activar sonido' : 'Silenciar sonido'}
                 title={muted ? 'Activar sonido' : 'Silenciar sonido'}
@@ -660,10 +430,13 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={handleRestartPrompt}
+                onClick={() => {
+                  closeWindows();
+                  setScreen('title');
+                }}
                 className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-700/80 bg-[#10192b] text-slate-300 hover:border-amber-400/60 hover:text-amber-300"
-                aria-label="Nueva partida"
-                title="Nueva partida"
+                aria-label="Salir al inicio (la partida se guarda)"
+                title="Salir al inicio (la partida se guarda)"
               >
                 <RotateCcw className="h-4 w-4" />
               </button>
@@ -703,9 +476,9 @@ export default function App() {
                   {currentRoom ? currentRoom.shortName : 'Pasillo'}
                 </strong>
               </span>
-              {(activePlayer.auditBonusMove ?? 0) > 0 && (
+              {activePlayer.auditBonusMove > 0 && (
                 <span className="shrink-0 font-mono text-[11px] font-semibold text-amber-300">
-                  +{activePlayer.auditBonusMove} mov. bonus
+                  +{activePlayer.auditBonusMove} en la próxima tirada
                 </span>
               )}
               {activePlayer.eliminated && (
@@ -715,14 +488,38 @@ export default function App() {
 
             {/* Action buttons grid */}
             <div className="grid grid-cols-2 gap-2">
-              {activeIsHuman && gameState.phase === 'moving' && (
+              {humanMoving && (
                 <div className="col-span-2 rounded-lg border border-emerald-500/45 bg-emerald-950/35 px-3 py-2 text-center text-xs font-medium text-emerald-200">
                   Avanza hasta{' '}
                   <strong className="font-mono text-emerald-100 tabular-nums">
-                    {(gameState.dice?.[0] ?? 0) + (gameState.dice?.[1] ?? 0) + (gameState.auditBonusApplied ?? 0)}
+                    {(gameState.dice?.[0] ?? 0) + (gameState.dice?.[1] ?? 0) + gameState.auditBonusApplied}
                   </strong>{' '}
-                  casillas{(gameState.auditBonusApplied ?? 0) > 0 ? ' (incluye +1 auditoría)' : ''}. Elige una casilla o puerta resaltada.
+                  casillas{gameState.auditBonusApplied > 0 ? ` (incluye +${gameState.auditBonusApplied} de auditoría)` : ''}. Elige una
+                  casilla o estancia resaltada en el plano.
                 </div>
+              )}
+
+              {humanMoving && (
+                <label className="col-span-2 flex items-center gap-2 text-xs text-slate-300">
+                  <span className="shrink-0">O muévete hacia</span>
+                  <select
+                    value=""
+                    onChange={(e) => moveTowards(e.target.value as RoomId)}
+                    className="min-w-0 flex-1 rounded-md border border-slate-700 bg-[#0d1626] px-2 py-2 text-xs text-slate-100"
+                  >
+                    <option value="" disabled>
+                      Elige una estancia…
+                    </option>
+                    {ROOMS.filter((r) => r.id !== activePlayer.roomId).map((r) => {
+                      const direct = gameState.reachableTargets.some((t) => t.roomId === r.id);
+                      return (
+                        <option key={r.id} value={r.id}>
+                          {r.shortName} {direct ? '(entras)' : '(te acercas)'}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
               )}
 
               {activeIsHuman && gameState.phase === 'awaiting_roll' && (
@@ -740,11 +537,11 @@ export default function App() {
               {canUsePassage && currentRoom?.secretPassageTo && (
                 <button
                   type="button"
-                  onClick={handleSecretPassage}
+                  onClick={() => update(applySecretPassage)}
                   className="col-span-2 flex items-center justify-center gap-2 rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25"
                 >
                   <Sparkles className="h-4 w-4" />
-                  <span>Pasadizo secreto → {ROOM_MAP[currentRoom.secretPassageTo].shortName}</span>
+                  <span>Conducto técnico → {ROOM_MAP[currentRoom.secretPassageTo].shortName}</span>
                 </button>
               )}
 
@@ -762,7 +559,10 @@ export default function App() {
               {activeIsHuman && (gameState.phase === 'awaiting_suggestion' || gameState.phase === 'awaiting_end_turn') && (
                 <button
                   type="button"
-                  onClick={handleEndTurn}
+                  onClick={() => {
+                    audioEngine.playClick();
+                    update(endTurn);
+                  }}
                   className="col-span-2 flex items-center justify-center gap-2 rounded-lg border border-emerald-500/50 bg-emerald-600/20 px-3 py-2 text-sm font-semibold text-emerald-200 transition-colors hover:bg-emerald-600/35"
                 >
                   <ArrowRight className="h-4 w-4" />
@@ -774,16 +574,17 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowHandModal(true)}
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-[#10192b] px-2.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:text-sky-200 whitespace-nowrap"
+                disabled={!notebookPlayer}
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-[#10192b] px-2.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-sky-400/60 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
               >
                 <CreditCard className="h-3.5 w-3.5" />
-                <span>Mis Cartas ({notebookPlayer.hand.length})</span>
+                <span>{seat !== null && viewer === null ? `Cartas de ${notebookPlayer?.name}` : 'Mis cartas'}{notebookPlayer ? ` (${notebookPlayer.hand.length})` : ''}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setHypothesisModal('accusation')}
-                disabled={!activeIsHuman || gameState.phase === 'refuting' || gameState.phase === 'showing_refutation' || gameState.phase === 'animating_move' || gameState.phase === 'gameover'}
+                disabled={!canAccuse}
                 className="flex items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-2 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
               >
                 <Scale className="h-3.5 w-3.5" />
@@ -821,13 +622,24 @@ export default function App() {
           </div>
 
           {/* Tab Content Body */}
-          <div className="min-h-0 flex-1 overflow-hidden p-3">
-            {sideTab === 'notebook' && (
+          <div className="p-3 lg:min-h-0 lg:flex-1 lg:overflow-hidden">
+            {sideTab === 'notebook' && !notebookPlayer && (
+              <p className="flex h-full items-center justify-center gap-2 py-8 text-sm text-slate-400">
+                <EyeOff className="h-4 w-4" /> La libreta se abre en el turno de cada persona.
+              </p>
+            )}
+
+            {sideTab === 'notebook' && notebookPlayer && (
               <DetectiveNotebook
                 gameState={gameState}
                 player={notebookPlayer}
-                onChangeMark={handleChangeMark}
-                onChangeNote={handleChangeNote}
+                onChangeMark={(cardId, mark) => {
+                  audioEngine.playClick();
+                  update((s) => updatePlayerNotebook(s, notebookPlayer.index, cardId, { mark }));
+                }}
+                onChangeNote={(cardId, note) =>
+                  update((s) => updatePlayerNotebook(s, notebookPlayer.index, cardId, { note }))
+                }
                 onOpenDossier={handleOpenDossier}
                 onSocHintOpened={() => grantAchievement('pure_deduction')}
               />
@@ -916,7 +728,8 @@ export default function App() {
       {/* Modals */}
       {screen === 'setup' && (
         <SetupModal
-          onCancel={() => setScreen(gameState ? 'playing' : 'title')}
+          savedTurn={gameState?.turnNumber ?? null}
+          onCancel={() => setScreen('title')}
           onStartGame={handleStartNewGame}
         />
       )}
@@ -936,11 +749,23 @@ export default function App() {
         />
       )}
 
-      {activeAuditQuestion && (
+      {playing && gameState.audit && (
         <AuditChallengeModal
-          question={activeAuditQuestion.question}
-          onComplete={handleAuditComplete}
-          onSkip={() => setActiveAuditQuestion(null)}
+          audit={gameState.audit}
+          onAnswer={(index) => update((s) => answerAudit(s, index))}
+          onClose={() => update(closeAudit)}
+        />
+      )}
+
+      {needsHandoff && gameState && (
+        <HandoffModal state={gameState} viewer={gameState.players[viewer]} onReady={() => setSeat(viewer)} />
+      )}
+
+      {playing && failedAccusation && gameState.phase !== 'gameover' && (
+        <FailedAccusationModal
+          player={gameState.players[failedAccusation.playerIndex]}
+          hypothesis={failedAccusation.hypothesis}
+          onClose={() => setFailedAccusation(null)}
         />
       )}
 
@@ -959,31 +784,30 @@ export default function App() {
           mode={hypothesisModal}
           fixedRoomId={hypothesisModal === 'suggestion' ? (activePlayer.roomId ?? undefined) : undefined}
           onCancel={() => setHypothesisModal(null)}
-          onSubmit={hypothesisModal === 'suggestion' ? handleSubmitSuggestion : handleSubmitAccusation}
+          defaultSuspectId={unknowns?.suspects[0]}
+          defaultVectorId={unknowns?.vectors[0]}
+          defaultRoomId={unknowns?.rooms[0]}
+          onSubmit={(hypothesis) => {
+            const act = hypothesisModal === 'suggestion' ? startSuggestion : applyAccusation;
+            setHypothesisModal(null);
+            update((s) => act(s, hypothesis));
+          }}
         />
       )}
 
-      {screen === 'playing' && gameState && (gameState.phase === 'refuting' || gameState.phase === 'showing_refutation') && (
+      {playing && !needsHandoff && (gameState.phase === 'refuting' || gameState.phase === 'showing_refutation') && (
         <RefutationModal
           state={gameState}
-          onChooseCard={handleRefutationChoice}
-          onDismissReveal={handleDismissReveal}
+          onChooseCard={(cardId) => update((s) => applyRefutationChoice(s, cardId))}
+          onDismissReveal={() => update(dismissRefutationReveal)}
         />
       )}
 
       {screen === 'playing' && gameState && gameState.phase === 'gameover' && (
         <GameOverModal
           state={gameState}
-          onNewGame={() => {
-            clearSavedGame();
-            setSavedGame(null);
-            setScreen('setup');
-          }}
-          onBackToTitle={() => {
-            clearSavedGame();
-            setSavedGame(null);
-            setScreen('title');
-          }}
+          onNewGame={() => handleLeaveFinished('setup')}
+          onBackToTitle={() => handleLeaveFinished('title')}
         />
       )}
     </div>

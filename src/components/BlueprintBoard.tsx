@@ -6,18 +6,20 @@ import {
   ENVELOPE_RECT,
   ROOMS,
   ROOM_MAP,
+  SECRET_PASSAGE_PAIRS,
+  SUSPECTS,
   SUSPECT_MAP,
   getRoomAt,
   isCorridorTile,
 } from '../game/data';
-import { GameState, GridPos, ReachableDestination, RoomId, SuspectId } from '../game/types';
+import { GameState, GridPos, ReachableDestination, RoomId } from '../game/types';
 
 const TILE = 32;
 const MARGIN = 24;
 const SVG_W = BOARD_COLS * TILE + MARGIN * 2;
 const SVG_H = BOARD_ROWS * TILE + MARGIN * 2;
 
-const COL_LABELS = 'ABCDEFGHIJKLMNOPQRSTUVWX'.split('');
+const COL_LABELS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
 interface BlueprintBoardProps {
   gameState: GameState | null;
@@ -91,8 +93,8 @@ function RoomBlueprintProps({ roomId, x, y, w, h }: { roomId: RoomId; x: number;
         <rect x={x + 46} y={y + 52} width={w - 92} height={h - 104} rx={18} fill={fill} stroke="rgba(167, 139, 250, 0.3)" strokeWidth={1.3} />
         {[0, 1, 2].map((i) => (
           <React.Fragment key={i}>
-            <circle cx={x + 34} cy={y + 74 + i * 38} r={6} fill={fill} stroke={stroke} strokeWidth={1} />
-            <circle cx={x + w - 34} cy={y + 74 + i * 38} r={6} fill={fill} stroke={stroke} strokeWidth={1} />
+            <circle cx={x + 34} cy={y + 58 + i * 22} r={6} fill={fill} stroke={stroke} strokeWidth={1} />
+            <circle cx={x + w - 34} cy={y + 58 + i * 22} r={6} fill={fill} stroke={stroke} strokeWidth={1} />
           </React.Fragment>
         ))}
       </g>
@@ -171,7 +173,7 @@ export function BlueprintBoard({
   // Build crisp tokens list: real players during game, or all 6 demo suspects on title screen
   const tokens = useMemo(() => {
     if (!gameState) {
-      return (['scarlet', 'root', 'proxy', 'kernel', 'firewall', 'cipher'] as SuspectId[]).map((id, idx) => ({
+      return SUSPECTS.map(({ id }, idx) => ({
         key: id,
         playerIndex: idx,
         suspect: SUSPECT_MAP[id],
@@ -203,9 +205,9 @@ export function BlueprintBoard({
       <svg
         viewBox={`0 0 ${SVG_W} ${SVG_H}`}
         className="max-h-full max-w-full rounded-lg border border-sky-400/25 bg-[#0c1422] shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
-        role="img"
-        aria-label="Tablero arquitectónico de CiberCluedo de 24 por 25 casillas"
-        data-testid="cluedo-board"
+        role="group"
+        aria-label="Plano de la sede: 26 por 21 casillas, 9 estancias y el Archivo Cifrado en el centro"
+        data-testid="game-board"
       >
         <defs>
           <pattern id="bp-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -290,26 +292,24 @@ export function BlueprintBoard({
             );
           })}
 
-          {/* Subtle blueprint dashed diagonal secret passage lines across board */}
+          {/* Trazado discontinuo de los conductos técnicos */}
           <g pointerEvents="none" opacity={isTitleMode ? 0.5 : 0.35}>
-            <line
-              x1={0.9 * TILE}
-              y1={0.9 * TILE}
-              x2={23.1 * TILE}
-              y2={24.1 * TILE}
-              stroke="#fbbf24"
-              strokeWidth="1.4"
-              strokeDasharray="6 6"
-            />
-            <line
-              x1={23.1 * TILE}
-              y1={0.9 * TILE}
-              x2={0.9 * TILE}
-              y2={24.1 * TILE}
-              stroke="#c084fc"
-              strokeWidth="1.4"
-              strokeDasharray="6 6"
-            />
+            {SECRET_PASSAGE_PAIRS.map(([a, b], i) => {
+              const from = ROOM_MAP[a].secretPassagePos!;
+              const to = ROOM_MAP[b].secretPassagePos!;
+              return (
+                <line
+                  key={a}
+                  x1={from.x * TILE}
+                  y1={from.y * TILE}
+                  x2={to.x * TILE}
+                  y2={to.y * TILE}
+                  stroke={i === 0 ? '#fbbf24' : '#c084fc'}
+                  strokeWidth="1.4"
+                  strokeDasharray="6 6"
+                />
+              );
+            })}
           </g>
 
           {/* 2. The 9 Architectural Rooms */}
@@ -436,7 +436,7 @@ export function BlueprintBoard({
                       if (isPassageDest && onUseSecretPassage) onUseSecretPassage();
                     }}
                     role={isPassageDest ? 'button' : undefined}
-                    aria-label={isPassageDest ? `Usar pasadizo secreto hacia ${room.name}` : undefined}
+                    aria-label={isPassageDest ? `Usar conducto técnico hacia ${room.name}` : undefined}
                   >
                     <circle
                       cx={room.secretPassagePos.x * TILE}
@@ -455,7 +455,7 @@ export function BlueprintBoard({
                       strokeLinejoin="round"
                       fill="none"
                     />
-                    <title>{`Pasadizo secreto ↔ ${ROOM_MAP[room.secretPassageTo].shortName}`}</title>
+                    <title>{`Conducto técnico ↔ ${ROOM_MAP[room.secretPassageTo].shortName}`}</title>
                   </g>
                 )}
               </g>
@@ -530,31 +530,30 @@ export function BlueprintBoard({
                 <rect x={ex} y={ey} width={ew} height={eh} fill="none" stroke="#e11d48" strokeOpacity="0.6" strokeWidth="2.2" />
                 <rect x={ex + 6} y={ey + 6} width={ew - 12} height={eh - 12} fill="none" stroke="rgba(225,29,72,0.28)" strokeWidth="1" strokeDasharray="4 3" />
 
-                {/* Classic sealed confidential envelope graphic */}
-                <g transform={`translate(${cx - 56}, ${cy - 44})`}>
-                  <rect x="0" y="0" width="112" height="74" rx="5" fill="#131c2c" stroke="#fda4af" strokeOpacity="0.55" strokeWidth="1.5" />
-                  <path d="M2 2 L56 42 L110 2" fill="#1d283d" stroke="#fda4af" strokeOpacity="0.5" strokeWidth="1.3" />
-                  {/* Wax / Security seal */}
-                  <circle cx="56" cy="40" r="14" fill="#9f1239" stroke="#fda4af" strokeWidth="1.6" />
-                  <rect x="50" y="39" width="12" height="9" rx="1.5" fill="#ffe4e6" />
-                  <path d="M52 39 V36 A4 4 0 0 1 60 36 V39" fill="none" stroke="#ffe4e6" strokeWidth="1.8" />
+                {/* Caja de seguridad con la solución */}
+                <g transform={`translate(${cx - 50}, ${cy - 48})`}>
+                  <rect x="0" y="0" width="100" height="80" rx="8" fill="#131c2c" stroke="#fda4af" strokeOpacity="0.55" strokeWidth="1.8" />
+                  <rect x="8" y="8" width="84" height="64" rx="5" fill="none" stroke="#fda4af" strokeOpacity="0.3" />
+                  <circle cx="50" cy="40" r="20" fill="#9f1239" stroke="#fda4af" strokeWidth="1.6" />
+                  <rect x="42" y="38" width="16" height="12" rx="2" fill="#ffe4e6" />
+                  <path d="M45 38 V34 A5 5 0 0 1 55 34 V38" fill="none" stroke="#ffe4e6" strokeWidth="2.2" />
                 </g>
 
                 <text x={cx} y={cy + 54} textAnchor="middle" fontFamily="Barlow Condensed, sans-serif" fontSize="14" fontWeight="700" fill="#ffe4e6" letterSpacing="0.8">
-                  SOBRE CONFIDENCIAL
-                </text>
-                <text x={cx} y={cy + 69} textAnchor="middle" fontFamily="IBM Plex Mono, monospace" fontSize="9.5" fill="#fda4af" opacity="0.85">
                   ARCHIVO CIFRADO
                 </text>
+                <text x={cx} y={cy + 69} textAnchor="middle" fontFamily="IBM Plex Mono, monospace" fontSize="9.5" fill="#fda4af" opacity="0.85">
+                  ¿QUIÉN, CÓMO Y DÓNDE?
+                </text>
                 <text x={cx} y={ey + 22} textAnchor="middle" fontFamily="IBM Plex Mono, monospace" fontSize="8.5" fill="rgba(148,163,184,0.7)">
-                  CIBERCLUEDO · SEDE CORP.
+                  SEDE CORPORATIVA
                 </text>
               </g>
             );
           })()}
 
           {/* 5. Starting position markers */}
-          {(['scarlet', 'root', 'proxy', 'kernel', 'firewall', 'cipher'] as SuspectId[]).map((sid) => {
+          {SUSPECTS.map(({ id: sid }) => {
             const s = SUSPECT_MAP[sid];
             return (
               <rect
@@ -600,7 +599,7 @@ export function BlueprintBoard({
                     strokeDasharray="5 3"
                   />
                 )}
-                {/* Classic pawn base ring */}
+                {/* Ficha */}
                 <circle r={inRoom ? 12.2 : 11.8} fill="#0a0f18" stroke={tok.suspect.ringColor} strokeWidth="2.2" />
                 <circle r={9.4} fill={tok.suspect.color} />
                 <text

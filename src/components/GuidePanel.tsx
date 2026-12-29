@@ -20,13 +20,14 @@ export function GuidePanel({
   const [query, setQuery] = useState('');
 
   const filteredTerms = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const q = norm(query.trim());
     if (!q) return GLOSSARY_TERMS;
     return GLOSSARY_TERMS.filter(
       (t) =>
-        t.term.toLowerCase().includes(q) ||
-        t.definition.toLowerCase().includes(q) ||
-        t.category.toLowerCase().includes(q)
+        norm(t.term).includes(q) ||
+        norm(t.definition).includes(q) ||
+        norm(t.category).includes(q)
     );
   }, [query]);
 

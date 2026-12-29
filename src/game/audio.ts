@@ -1,4 +1,4 @@
-// Synthesized Web Audio API sound effects for CIBERCLUEDO
+// Synthesized Web Audio API sound effects for GhostBrecha
 // Zero external audio assets needed; 100% client-side.
 
 class CyberAudioEngine {
@@ -7,8 +7,11 @@ class CyberAudioEngine {
 
   constructor() {
     if (typeof window !== 'undefined') {
-      const saved = window.localStorage.getItem('cibercluedo_muted');
-      this.muted = saved === 'true';
+      try {
+        this.muted = window.localStorage.getItem('ghostbrecha_muted') === 'true';
+      } catch {
+        // Almacenamiento bloqueado por el navegador
+      }
     }
   }
 
@@ -19,7 +22,11 @@ class CyberAudioEngine {
   public toggleMute(): boolean {
     this.muted = !this.muted;
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem('cibercluedo_muted', String(this.muted));
+      try {
+        window.localStorage.setItem('ghostbrecha_muted', String(this.muted));
+      } catch {
+        // Almacenamiento bloqueado por el navegador
+      }
     }
     if (!this.muted) {
       this.playClick();

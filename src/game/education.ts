@@ -1,6 +1,8 @@
+import { AUDIT_QUESTIONS } from './auditData';
 import { CARD_MAP, ROOMS, ROOM_MAP, SUSPECTS, SUSPECT_MAP, VECTORS, VECTOR_MAP } from './data';
 import {
   AchievementId,
+  AuditQuestion,
   CardId,
   EducationLevel,
   GameState,
@@ -16,16 +18,6 @@ export interface CardDossier {
   risk: string;
   ioc: string;
   mitigation: string;
-}
-
-export interface AuditQuestion {
-  id: string;
-  roomId: RoomId;
-  difficulty: EducationLevel;
-  question: string;
-  options: [string, string, string];
-  correctIndex: 0 | 1 | 2;
-  explanation: string;
 }
 
 export interface GlossaryTerm {
@@ -58,48 +50,48 @@ export interface PostIncidentReport {
   defenses: string[];
 }
 
-export const ACHIEVEMENTS_STORAGE_KEY = 'cibercluedo_achievements_v1';
+export const ACHIEVEMENTS_STORAGE_KEY = 'ghostbrecha_achievements_v1';
 
 export const CARD_DOSSIERS: Record<CardId, CardDossier> = {
   // Sospechosos
-  scarlet: {
-    cardId: 'scarlet',
+  vera: {
+    cardId: 'vera',
     summary: 'Especialista en pruebas de intrusión autorizadas (Red Team). Conoce fallos de configuración y rutas de movimiento lateral.',
     risk: 'Si sus credenciales o informes de auditoría se filtran, exponen exactamente por dónde entrar.',
     ioc: 'Escaneos de puertos o pruebas desde equipos fuera de la ventana de mantenimiento aprobada.',
     mitigation: 'Autorización escrita estricta, cuentas temporales (JIT) y separación entre pruebas y producción.',
   },
-  root: {
-    cardId: 'root',
+  blas: {
+    cardId: 'blas',
     summary: 'Responsable ejecutivo de seguridad (CISO). Supervisa políticas globales, presupuestos y comités de crisis.',
     risk: 'Objetivo principal de spear-phishing y fraude al CEO por su visibilidad y capacidad de aprobación.',
     ioc: 'Solicitudes urgentes de bypass de controles o accesos excepcionales fuera de proceso.',
     mitigation: 'Verificación por doble canal, MFA resistente a phishing (FIDO2) y principio de mínimo privilegio.',
   },
-  proxy: {
-    cardId: 'proxy',
+  nora: {
+    cardId: 'nora',
     summary: 'Administradora de sistemas y servidores. Gestiona usuarios, parches, proxies y permisos de red.',
     risk: 'Una cuenta privilegiada comprometida permite desactivar alertas y crear puertas traseras persistentes.',
     ioc: 'Nuevos usuarios administradores creados de madrugada o cambios en reglas de firewall sin ticket.',
     mitigation: 'Gestión de accesos privilegiados (PAM), rotación de claves y auditoría inmutable de cambios.',
   },
-  kernel: {
-    cardId: 'kernel',
+  teo: {
+    cardId: 'teo',
     summary: 'Ingeniero DevOps encargado de despliegues continuos (CI/CD), contenedores e infraestructura como código.',
     risk: 'Secretos olvidados en repositorios o pipelines sin revisión pueden propagar malware a toda la nube.',
     ioc: 'Tokens de API expuestos, imágenes de contenedor sin firmar o despliegues no trazados.',
     mitigation: 'Escaneo automático de secretos, firma de artefactos y revisión por pares (four-eyes) en código.',
   },
-  firewall: {
-    cardId: 'firewall',
+  olga: {
+    cardId: 'olga',
     summary: 'Auditora de cumplimiento y seguridad. Accede a registros sensibles, contratos y mapas de arquitectura.',
     risk: 'Una brecha en su equipo expone evidencia de brechas previas, debilidades y datos regulatorios.',
     ioc: 'Descargas masivas de informes de auditoría o copias hacia unidades externas no cifradas.',
     mitigation: 'DLP (prevención de fuga de datos), cifrado en disco y compartición con enlaces caducables.',
   },
-  cipher: {
-    cardId: 'cipher',
-    summary: 'Criptógrafo corporativo. Diseña la gestión de claves, certificados TLS y protocolos de cifrado.',
+  iris: {
+    cardId: 'iris',
+    summary: 'Criptógrafa corporativa. Diseña la gestión de claves, certificados TLS y protocolos de cifrado.',
     risk: 'Si se roban claves maestras o certificados raíz, el atacante puede descifrar todo el tráfico interno.',
     ioc: 'Certificados emitidos inesperadamente o exportaciones de almacenes de claves (HSM/KMS).',
     mitigation: 'Custodia en HSM, rotación periódica de claves y control de doble custodia (split knowledge).',
@@ -123,7 +115,7 @@ export const CARD_DOSSIERS: Record<CardId, CardDossier> = {
   zeroday: {
     cardId: 'zeroday',
     summary: 'Explotación de un fallo de software aún desconocido por el fabricante y sin parche oficial disponible.',
-    risk: 'Las firmas antivirus tradicionales no lo detectan hasta que se publica la vulnerabilidad.',
+    risk: 'Las firmas del antivirus no suelen detectarlo porque nadie lo ha visto antes.',
     ioc: 'Cierres inesperados de servicios expuestos, procesos hijo anómalos o tráfico saliente inédito.',
     mitigation: 'Segmentación de red, detección por comportamiento (EDR), WAF y parches virtuales.',
   },
@@ -144,7 +136,7 @@ export const CARD_DOSSIERS: Record<CardId, CardDossier> = {
   sniffer: {
     cardId: 'sniffer',
     summary: 'Herramienta que intercepta y analiza paquetes que viajan por la red local o Wi-Fi.',
-    risk: 'Captura contraseñas, cookies de sesión y datos sensibles si viajan sin cifrar.',
+    risk: 'Captura contraseñas, cookies de sesión y datos que viajen sin cifrar.',
     ioc: 'Tarjetas de red en modo promiscuo, ARP spoofing o certificados HTTPS inesperados.',
     mitigation: 'Cifrado de extremo a extremo (TLS 1.3), VPN corporativa y seguridad de puertos 802.1X.',
   },
@@ -174,7 +166,7 @@ export const CARD_DOSSIERS: Record<CardId, CardDossier> = {
   redes: {
     cardId: 'redes',
     summary: 'Cuarto de telecomunicaciones con switches, routers y parcheo de fibra óptica.',
-    risk: 'Un punto de acceso rogue o cable puenteado facilita escuchas e intrusión lateral.',
+    risk: 'Un punto de acceso no autorizado o un cable puenteado facilita escuchas e intrusión lateral.',
     ioc: 'Puertos desconocidos activos, cambios de VLAN o MAC flapping.',
     mitigation: 'Port Security / 802.1X, deshabilitar puertos sin uso y segmentación por VLAN.',
   },
@@ -215,252 +207,6 @@ export const CARD_DOSSIERS: Record<CardId, CardDossier> = {
   },
 };
 
-export const AUDIT_QUESTIONS: AuditQuestion[] = [
-  // CPD
-  {
-    id: 'q_cpd_1',
-    roomId: 'cpd',
-    difficulty: 'basico',
-    question: '¿Qué control físico reduce más el riesgo de accesos no autorizados al CPD?',
-    options: [
-      'Anotar el nombre en una hoja de papel al entrar',
-      'Control de acceso biométrico + registro de entradas y CCTV',
-      'Dejar la puerta entreabierta para mejorar la ventilación',
-    ],
-    correctIndex: 1,
-    explanation: 'La combinación de autenticación física fuerte (tarjeta + biometría), registro auditable y cámaras disuade y permite investigar incidentes.',
-  },
-  {
-    id: 'q_cpd_2',
-    roomId: 'cpd',
-    difficulty: 'intermedio',
-    question: 'Un atacante consigue acceso físico breve a un servidor apagado. ¿Qué lo protege mejor?',
-    options: [
-      'Ocultar el icono del disco duro en el escritorio',
-      'Cifrado completo de disco (FDE) y arranque seguro (Secure Boot)',
-      'Cambiar el fondo de pantalla a uno oscuro',
-    ],
-    correctIndex: 1,
-    explanation: 'Sin cifrado de disco, extraer la unidad física permite leer todos los datos sin pasar por el sistema operativo.',
-  },
-  // SOC
-  {
-    id: 'q_soc_1',
-    roomId: 'soc',
-    difficulty: 'basico',
-    question: '¿Cuál es la función principal de un SIEM dentro del SOC?',
-    options: [
-      'Diseñar folletos corporativos de marketing',
-      'Recopilar, correlacionar y alertar sobre eventos de seguridad',
-      'Reemplazar por completo las copias de seguridad',
-    ],
-    correctIndex: 1,
-    explanation: 'Un SIEM centraliza registros de red, servidores y endpoints para detectar patrones de ataque a tiempo.',
-  },
-  {
-    id: 'q_soc_2',
-    roomId: 'soc',
-    difficulty: 'experto',
-    question: 'Si un atacante borra los logs locales tras entrar en un servidor, ¿qué diseño evita perder la evidencia?',
-    options: [
-      'Reenviar logs en tiempo real a un almacenamiento externo inmutable',
-      'Guardar los logs únicamente en C:\\Temp',
-      'Aumentar el brillo de la pantalla del analista',
-    ],
-    correctIndex: 0,
-    explanation: 'La centralización inmediata en modo solo-añadir (WORM) preserva la trazabilidad aunque el equipo origen sea comprometido.',
-  },
-  // CEO
-  {
-    id: 'q_ceo_1',
-    roomId: 'ceo',
-    difficulty: 'basico',
-    question: 'Recibes un correo urgente «del CEO» pidiendo una transferencia confidencial inmediata. ¿Qué haces?',
-    options: [
-      'Ejecutarla de inmediato para no molestarle',
-      'Verificar la petición por otro canal independiente (llamada o presencial)',
-      'Responder al mismo correo pidiendo su contraseña',
-    ],
-    correctIndex: 1,
-    explanation: 'El fraude al CEO (BEC) aprovecha la urgencia y la jerarquía; verificar fuera de banda frena el engaño.',
-  },
-  {
-    id: 'q_ceo_2',
-    roomId: 'ceo',
-    difficulty: 'intermedio',
-    question: '¿Qué tipo de MFA es más resistente frente a ataques de phishing en tiempo real?',
-    options: [
-      'Código SMS de 6 dígitos',
-      'Llave física FIDO2 / Passkey vinculada al dominio',
-      'Pregunta secreta sobre el nombre de tu mascota',
-    ],
-    correctIndex: 1,
-    explanation: 'FIDO2/WebAuthn comprueba criptográficamente el dominio real, impidiendo que una web falsa reutilice la credencial.',
-  },
-  // Redes
-  {
-    id: 'q_redes_1',
-    roomId: 'redes',
-    difficulty: 'basico',
-    question: '¿Por qué es clave segmentar la red corporativa en VLANs separadas?',
-    options: [
-      'Para limitar el movimiento lateral si un equipo se infecta',
-      'Para que los cables duren más años',
-      'Para evitar tener que actualizar navegadores',
-    ],
-    correctIndex: 0,
-    explanation: 'La segmentación impide que una infección en invitados o puestos de oficina salte directamente a servidores críticos.',
-  },
-  {
-    id: 'q_redes_2',
-    roomId: 'redes',
-    difficulty: 'experto',
-    question: '¿Qué estándar impide que un portátil desconocido obtenga red solo por enchufarse a un switch?',
-    options: [
-      'HTTP sin cifrar',
-      'IEEE 802.1X (control de acceso a red basado en puerto)',
-      'FTP anónimo',
-    ],
-    correctIndex: 1,
-    explanation: '802.1X exige autenticación por certificado o credencial antes de habilitar el tráfico en el puerto del switch.',
-  },
-  // Backups
-  {
-    id: 'q_backups_1',
-    roomId: 'backups',
-    difficulty: 'basico',
-    question: '¿Qué significa la regla 3-2-1 para copias de seguridad?',
-    options: [
-      '3 copias, en 2 medios distintos, con 1 copia fuera de la sede (u offline)',
-      'Cambiar la contraseña cada 3, 2 y 1 días',
-      '3 usuarios compartiendo 2 servidores con 1 clave',
-    ],
-    correctIndex: 0,
-    explanation: 'Mantiene redundancia real incluso ante ransomware, incendio o pérdida completa de un centro de datos.',
-  },
-  {
-    id: 'q_backups_2',
-    roomId: 'backups',
-    difficulty: 'intermedio',
-    question: '¿Qué caracteriza a una copia de seguridad inmutable (WORM)?',
-    options: [
-      'Se borra automáticamente cada viernes',
-      'No puede modificarse ni eliminarse durante el periodo de retención fijado',
-      'Solo almacena archivos de imagen JPG',
-    ],
-    correctIndex: 1,
-    explanation: 'Aunque un atacante robe credenciales de administrador, no podrá destruir los backups inmutables.',
-  },
-  // Juntas
-  {
-    id: 'q_juntas_1',
-    roomId: 'juntas',
-    difficulty: 'basico',
-    question: 'Encuentras un USB sin etiqueta olvidado en la mesa de la Sala de Juntas. ¿Qué es lo seguro?',
-    options: [
-      'Conectarlo en tu portátil para ver de quién es',
-      'Entregarlo a Seguridad/IT sin conectarlo a ningún equipo',
-      'Usarlo para pasar una presentación urgente',
-    ],
-    correctIndex: 1,
-    explanation: 'Los ataques de USB-dropping y BadUSB confían en la curiosidad humana para ejecutar código al conectarse.',
-  },
-  {
-    id: 'q_juntas_2',
-    roomId: 'juntas',
-    difficulty: 'intermedio',
-    question: '¿A qué red deben conectarse los equipos de proveedores externos en una reunión?',
-    options: [
-      'A la red interna de servidores',
-      'A una red Wi-Fi de invitados aislada de la LAN corporativa',
-      'Compartir el punto de red del ordenador de Finanzas',
-    ],
-    correctIndex: 1,
-    explanation: 'Aislar a los visitantes evita exponer recursos internos a equipos que la empresa no controla ni parchea.',
-  },
-  // Laboratorio
-  {
-    id: 'q_lab_1',
-    roomId: 'laboratorio',
-    difficulty: 'intermedio',
-    question: '¿Qué es un «bloqueador de escritura» en análisis forense digital?',
-    options: [
-      'Un programa para bloquear notificaciones del móvil',
-      'Un dispositivo hardware/software que evita alterar la evidencia original al leerla',
-      'Un antivirus gratuito para navegadores',
-    ],
-    correctIndex: 1,
-    explanation: 'Garantiza la integridad de la evidencia y preserva la cadena de custodia para que el análisis sea válido.',
-  },
-  {
-    id: 'q_lab_2',
-    roomId: 'laboratorio',
-    difficulty: 'experto',
-    question: 'Al detonar malware sospechoso en el laboratorio, ¿qué medida es imprescindible?',
-    options: [
-      'Usar una sandbox aislada sin conexión a la red corporativa (air-gap)',
-      'Desactivar los permisos de lectura para imprimir el código',
-      'Ejecutarlo desde el portátil del CISO para ir más rápido',
-    ],
-    correctIndex: 0,
-    explanation: 'Un entorno efímero y aislado impide que el malware se propague lateralmente o contacte con servidores externos.',
-  },
-  // Cafetería
-  {
-    id: 'q_caf_1',
-    roomId: 'cafeteria',
-    difficulty: 'basico',
-    question: '¿Qué práctica protege mejor tu sesión al trabajar desde una Wi-Fi pública?',
-    options: [
-      'Usar VPN corporativa y comprobar que las webs usen HTTPS',
-      'Desactivar el firewall para que cargue más rápido',
-      'Aceptar cualquier red con el nombre «Free_WiFi» sin preguntar',
-    ],
-    correctIndex: 0,
-    explanation: 'La VPN cifra todo el tráfico y evita que un sniffer o punto falso (Evil Twin) lea tus sesiones.',
-  },
-  {
-    id: 'q_caf_2',
-    roomId: 'cafeteria',
-    difficulty: 'intermedio',
-    question: '¿Qué es el ataque «Evil Twin» en zonas de Wi-Fi abierta?',
-    options: [
-      'Un virus que duplica los iconos del escritorio',
-      'Un punto de acceso falso que imita el nombre de una Wi-Fi legítima para interceptar tráfico',
-      'Un cable Ethernet conectado al revés',
-    ],
-    correctIndex: 1,
-    explanation: 'Al conectarse los usuarios engañados, el atacante puede observar credenciales o redirigirlos a portales falsos.',
-  },
-  // Recepción
-  {
-    id: 'q_rec_1',
-    roomId: 'recepcion',
-    difficulty: 'basico',
-    question: '¿En qué consiste el «tailgating» en el control de acceso físico?',
-    options: [
-      'Colarse detrás de un empleado autorizado aprovechando que mantiene la puerta abierta',
-      'Actualizar los servidores durante la noche',
-      'Enviar un correo masivo de prueba',
-    ],
-    correctIndex: 0,
-    explanation: 'La cortesía cotidiana facilita que un intruso supere tornos o puertas sin pasar su propia credencial.',
-  },
-  {
-    id: 'q_rec_2',
-    roomId: 'recepcion',
-    difficulty: 'experto',
-    question: '¿Qué evita mejor la clonación instantánea de tarjetas de acceso en recepción?',
-    options: [
-      'Escribir el nombre de la empresa en la tarjeta',
-      'Usar tarjetas cifradas modernas (ej. DESFire EV3) en lugar de RFID básico sin cifrado',
-      'Plastificar la tarjeta dos veces',
-    ],
-    correctIndex: 1,
-    explanation: 'Las tarjetas de proximidad antiguas (125 kHz) se duplican en segundos con lectores portátiles de bolsillo.',
-  },
-];
-
 export const GLOSSARY_TERMS: GlossaryTerm[] = [
   { term: 'BadUSB', category: 'Amenaza', definition: 'USB reprogramado para actuar como teclado y teclear comandos ocultos.', example: 'Un pendrive dejado en una sala que abre una terminal automáticamente.' },
   { term: 'Blue Team', category: 'Defensa', definition: 'Equipo encargado de defender, monitorizar y responder a incidentes.', example: 'Analistas del SOC y administradores que cierran brechas.' },
@@ -476,7 +222,7 @@ export const GLOSSARY_TERMS: GlossaryTerm[] = [
   { term: 'Ransomware', category: 'Amenaza', definition: 'Software malicioso que cifra sistemas para pedir rescate.', example: 'Parálisis de archivos acompañada de borrado de copias shadow.' },
   { term: 'SIEM', category: 'Infraestructura', definition: 'Plataforma que centraliza y correlaciona eventos de seguridad.', example: 'Cruzar logs de VPN y servidor para detectar accesos imposibles.' },
   { term: 'SQLi (Inyección SQL)', category: 'Amenaza', definition: 'Inyección de código SQL en entradas sin validar.', example: 'Usar parámetros preparados evita que el atacante manipule consultas.' },
-  { term: 'Zero-Day', category: 'Amenaza', definition: 'Vulnerabilidad sin parche oficial conocido por el fabricante.', example: 'Exige mitigaciones compensatorias como WAF y segmentación.' },
+  { term: 'Zero-Day', category: 'Amenaza', definition: 'Vulnerabilidad para la que todavía no existe parche del fabricante.', example: 'Exige mitigaciones compensatorias como WAF y segmentación.' },
 ];
 
 export const ACHIEVEMENTS: AchievementDefinition[] = [
@@ -503,7 +249,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
   {
     id: 'passage_master',
     title: 'Maestro del Plano',
-    description: 'Cruzaste un pasadizo secreto entre salas en diagonal.',
+    description: 'Cruzaste un conducto técnico entre estancias.',
   },
   {
     id: 'case_closed',
@@ -515,12 +261,13 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
 export function pickAuditQuestion(
   roomId: RoomId,
   level: EducationLevel,
+  usedIds: string[] = [],
   rng: () => number = Math.random
 ): AuditQuestion {
-  const inRoom = AUDIT_QUESTIONS.filter((q) => q.roomId === roomId);
-  const exact = inRoom.filter((q) => q.difficulty === level);
-  const pool = exact.length > 0 ? exact : inRoom;
-  return pool[Math.floor(rng() * pool.length)];
+  const pool = AUDIT_QUESTIONS.filter((q) => q.roomId === roomId && q.difficulty === level);
+  const fresh = pool.filter((q) => !usedIds.includes(q.id));
+  const from = fresh.length > 0 ? fresh : pool;
+  return from[Math.floor(rng() * from.length)];
 }
 
 export function buildPostIncidentReport(solution: Hypothesis): PostIncidentReport {
@@ -602,20 +349,20 @@ export function computeSocInsights(state: GameState, playerIndex: number): SocIn
     });
   }
 
-  // 2. Inspect public no_refute entries (strongest real Cluedo deduction!)
+  // 2. Inspect public no_refute entries (strongest deduction)
   const noRefutes = state.log.filter((e) => e.type === 'no_refute' && e.details?.suspectId && e.details?.vectorId && e.details?.roomId);
   for (const entry of noRefutes.slice(-3)) {
     const { suspectId, vectorId, roomId } = entry.details!;
     const triad: CardId[] = [suspectId!, vectorId!, roomId!];
     const notInMyHand = triad.filter((c) => !player.hand.includes(c));
-    const isOwnTurn = entry.actorName === player.name;
+    const isOwnTurn = entry.actorSuspectId === player.suspectId;
 
     if (isOwnTurn && notInMyHand.length > 0) {
       insights.push({
         id: `noref_${entry.id}`,
         severity: 'critical',
         title: 'Nadie refutó tu propia sospecha',
-        description: `Los elementos que no tienes en tu mano (${notInMyHand.map((c) => CARD_MAP[c].shortName).join(', ')}) son fuertes candidatos del Archivo Cifrado.`,
+        description: `Los elementos que no tienes en tu mano (${notInMyHand.map((c) => CARD_MAP[c].shortName).join(', ')}) están con seguridad en el Archivo Cifrado: nadie más los tiene.`,
         relatedCardIds: notInMyHand,
       });
     } else if (!isOwnTurn) {
@@ -623,7 +370,7 @@ export function computeSocInsights(state: GameState, playerIndex: number): SocIn
         id: `noref_other_${entry.id}`,
         severity: 'deduction',
         title: `Sospecha sin refutar en turno ${entry.turn}`,
-        description: `Nadie pudo desmentir a ${entry.actorName}. Si ${entry.actorName} no estaba haciendo un farol con sus propias cartas, esa tríada apunta a la solución.`,
+        description: `Nadie pudo desmentir a ${entry.actorName}. Si ${entry.actorName} no nombró cartas suyas, esa combinación es la solución.`,
         relatedCardIds: triad,
       });
     }

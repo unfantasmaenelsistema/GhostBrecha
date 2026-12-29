@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ALL_CARDS, ROOMS, SUSPECTS, VECTORS } from './data';
+import { AUDIT_QUESTIONS } from './auditData';
 import {
   ACHIEVEMENTS,
-  AUDIT_QUESTIONS,
   CARD_DOSSIERS,
   GLOSSARY_TERMS,
   buildPostIncidentReport,
@@ -33,17 +33,20 @@ test('every one of the 21 cards has a complete educational dossier', () => {
   }
 });
 
-test('all 9 rooms have at least 2 valid audit quiz questions', () => {
+test('all 9 rooms have 2 audit questions per level', () => {
   for (const room of ROOMS) {
     const qs = AUDIT_QUESTIONS.filter((q) => q.roomId === room.id);
-    assert.ok(qs.length >= 2, `Room ${room.id} has fewer than 2 audit questions`);
+    assert.ok(qs.length === 6, `Room ${room.id} needs 6 audit questions`);
     for (const q of qs) {
       assert.equal(q.options.length, 3);
       assert.ok(q.correctIndex >= 0 && q.correctIndex <= 2);
       assert.ok(q.explanation.length > 15);
     }
-    const picked = pickAuditQuestion(room.id, 'basico', () => 0);
-    assert.equal(picked.roomId, room.id);
+    const first = pickAuditQuestion(room.id, 'basico', [], () => 0);
+    const second = pickAuditQuestion(room.id, 'basico', [first.id], () => 0);
+    assert.equal(first.roomId, room.id);
+    assert.equal(first.difficulty, 'basico');
+    assert.notEqual(second.id, first.id, 'No debe repetir hasta agotar');
   }
 });
 
@@ -80,13 +83,13 @@ test('audit bonus adds +1 movement to the next dice roll and resets afterwards',
 
 test('buildPostIncidentReport produces 4 Kill Chain stages and 3 defenses', () => {
   const report = buildPostIncidentReport({
-    suspectId: 'kernel',
+    suspectId: 'teo',
     vectorId: 'ransomware',
     roomId: 'backups',
   });
   assert.equal(report.stages.length, 4);
   assert.equal(report.defenses.length, 3);
-  assert.ok(report.headline.includes('Kernel'));
+  assert.ok(report.headline.includes('Teo'));
   assert.ok(report.headline.includes('Ransomware'));
   assert.ok(report.headline.includes('Backups'));
 });
@@ -111,7 +114,7 @@ test('computeSocInsights detects isolated categories and unanswered suggestions 
         type: 'no_refute' as const,
         message: 'Nadie refutó',
         details: {
-          suspectId: 'scarlet' as const,
+          suspectId: 'vera' as const,
           vectorId: 'sqli' as const,
           roomId: 'cpd' as const,
         },
@@ -122,4 +125,9 @@ test('computeSocInsights detects isolated categories and unanswered suggestions 
   const insights = computeSocInsights(withNoRefute, 0);
   assert.ok(insights.some((i) => i.id === 'narrow_vector'));
   assert.ok(insights.some((i) => i.id.startsWith('noref_')));
+});
+
+test('la longitud de las opciones no delata la respuesta correcta', () => {
+  const longest = AUDIT_QUESTIONS.filter((q) => q.options.every((o, i) => i === 0 || o.length < q.options[0].length));
+  assert.ok(longest.length <= AUDIT_QUESTIONS.length / 3, `${longest.length} con la correcta más larga`);
 });

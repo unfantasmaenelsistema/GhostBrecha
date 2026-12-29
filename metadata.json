@@ -1,6 +1,0 @@
-{
-  "name": "CIBERCLUEDO: Brecha en la Corporación",
-  "description": "Juego de deducción clásica Cluedo ambientado en ciberseguridad con tablero arquitectónico 24x25, IA estratégica, libreta forense y multijugador local.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

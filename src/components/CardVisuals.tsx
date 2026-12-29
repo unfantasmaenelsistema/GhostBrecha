@@ -16,12 +16,12 @@ export function SuspectIcon({ id, className = 'w-6 h-6' }: { id: SuspectId; clas
         fillOpacity="0.28"
       />
       {/* Subtle cyber badge detail per suspect */}
-      {id === 'scarlet' && <path d="M12 10L24 10" stroke="#fff1f2" strokeWidth="1.5" strokeLinecap="round" />}
-      {id === 'root' && <path d="M13 8.5L18 6L23 8.5" stroke="#fef08a" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />}
-      {id === 'proxy' && <rect x="14.5" y="11.5" width="7" height="3.2" rx="1" stroke="#0f172a" strokeWidth="1.2" fill="#94a3b8" />}
-      {id === 'kernel' && <path d="M14 25H22M18 22.5V27.5" stroke="#d1fae5" strokeWidth="1.4" strokeLinecap="round" />}
-      {id === 'firewall' && <path d="M18 21L21.5 22.5V25.5C21.5 27.2 19.9 28.4 18 29C16.1 28.4 14.5 27.2 14.5 25.5V22.5L18 21Z" stroke="#eff6ff" strokeWidth="1.2" />}
-      {id === 'cipher' && <circle cx="18" cy="13.5" r="2.2" stroke="#faf5ff" strokeWidth="1.2" />}
+      {id === 'vera' && <path d="M12 10L24 10" stroke="#fff1f2" strokeWidth="1.5" strokeLinecap="round" />}
+      {id === 'blas' && <path d="M13 8.5L18 6L23 8.5" stroke="#fef08a" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />}
+      {id === 'nora' && <rect x="14.5" y="11.5" width="7" height="3.2" rx="1" stroke="#0f172a" strokeWidth="1.2" fill="#94a3b8" />}
+      {id === 'teo' && <path d="M14 25H22M18 22.5V27.5" stroke="#d1fae5" strokeWidth="1.4" strokeLinecap="round" />}
+      {id === 'olga' && <path d="M18 21L21.5 22.5V25.5C21.5 27.2 19.9 28.4 18 29C16.1 28.4 14.5 27.2 14.5 25.5V22.5L18 21Z" stroke="#eff6ff" strokeWidth="1.2" />}
+      {id === 'iris' && <circle cx="18" cy="13.5" r="2.2" stroke="#faf5ff" strokeWidth="1.2" />}
     </svg>
   );
 }
@@ -210,8 +210,8 @@ export function ClueCard({
       <>
         <CardIcon cardId={cardId} className={iconSize} />
         <div className="min-w-0 flex-1 text-left">
-          <div className={`text-[11px] font-medium tracking-wide ${meta.accentText}`}>{meta.label}</div>
-          <div className="truncate text-sm font-semibold text-slate-100">{card.name}</div>
+          <div className={`hidden text-[11px] font-medium tracking-wide sm:block ${meta.accentText}`}>{meta.label}</div>
+          <div className="text-sm leading-tight font-semibold text-slate-100">{card.name}</div>
           <div className="truncate text-xs text-slate-400">{card.subtitle}</div>
         </div>
       </>
@@ -232,7 +232,7 @@ export function ClueCard({
             {card.shortName}
           </div>
           <div className="mt-0.5 text-[11px] text-slate-400 line-clamp-1">
-            {room?.secretPassageTo ? 'Pasadizo secreto' : card.subtitle}
+            {room?.secretPassageTo ? 'Conducto técnico' : card.subtitle}
           </div>
         </div>
       </>

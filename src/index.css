@@ -111,3 +111,24 @@
     animation: none !important;
   }
 }
+
+/* Las ventanas altas se desplazan enteras en pantallas pequeñas */
+[role='dialog'] {
+  overflow-y: auto;
+  align-items: safe center;
+}
+
+[role='dialog']:focus {
+  outline: none;
+}
+
+@media (max-width: 640px) {
+  [role='dialog'] > * {
+    padding: 1rem;
+  }
+}
+
+svg [role='button']:focus-visible rect {
+  stroke: #fff;
+  stroke-width: 3;
+}

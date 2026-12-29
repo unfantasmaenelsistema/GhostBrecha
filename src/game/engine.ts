@@ -15,6 +15,8 @@ import {
   getTokenSlotForRoom,
   isCorridorTile,
 } from './data';
+import { AUDIT_QUESTIONS } from './auditData';
+import { pickAuditQuestion } from './education';
 import {
   CardId,
   EducationLevel,
@@ -32,7 +34,7 @@ import {
   VectorId,
 } from './types';
 
-export const STORAGE_KEY = 'cibercluedo_save_v1';
+export const STORAGE_KEY = 'ghostbrecha_save_v1';
 export const SAVE_VERSION = 1;
 
 function makeId(prefix = 'evt'): string {
@@ -157,6 +159,9 @@ export function createInitialGame(
     hasUsedPassageThisTurn: false,
     hasSuggestedThisTurn: false,
     refutation: null,
+    pendingMove: null,
+    audit: null,
+    usedAuditIds: [],
     winnerPlayerIndex: null,
     finalAccusation: null,
     log: initialLog,
@@ -172,7 +177,7 @@ export function getOccupiedCorridorSet(state: GameState, excludePlayerIndex: num
   const occupied = new Set<string>();
   state.players.forEach((p, idx) => {
     if (idx === excludePlayerIndex) return;
-    if (p.roomId !== null) return; // Players in rooms don't block corridors
+    if (p.roomId !== null || p.eliminated) return; // Ni las estancias ni los eliminados cortan el paso
     occupied.add(`${p.pos.x},${p.pos.y}`);
   });
   return occupied;
@@ -182,7 +187,7 @@ export function getOccupiedCorridorSet(state: GameState, excludePlayerIndex: num
  * Computes all valid BFS destinations reachable within `maxSteps` from player's current position.
  * - Entering a room immediately stops movement (cost is distance to corridorTile + 1 step into door).
  * - Walls and other players in corridors block movement.
- * - Exact or fewer steps are allowed so gameplay is snappy and accessible (matching prompt requirement).
+ * - Exact or fewer steps are allowed so gameplay is snappy and accessible.
  */
 export function computeReachableTargets(
   state: GameState,
@@ -256,8 +261,6 @@ export function computeReachableTargets(
       const adjDoors = getDoorsAtCorridor(pos.x, pos.y);
       for (const door of adjDoors) {
         // Cannot re-enter the same room we just exited on the very same turn
-        if (door.roomId === startRoomId && dist <= 1) continue;
-        // Allow re-entering a different room (or same room only if exited earlier? Better: never re-enter start room)
         if (door.roomId === startRoomId) continue;
 
         const enterDist = dist + 1;
@@ -319,7 +322,7 @@ export function getFreeRoomSlot(state: GameState, roomId: RoomId, preferredIndex
 
 export function applyDiceRoll(state: GameState, dice: [number, number]): GameState {
   const active = state.players[state.activePlayerIndex];
-  const bonus = active.auditBonusMove ?? 0;
+  const bonus = active.auditBonusMove;
   const total = dice[0] + dice[1] + bonus;
   const reachable = computeReachableTargets(state, state.activePlayerIndex, total);
   const players =
@@ -386,7 +389,7 @@ export function applyMove(state: GameState, target: ReachableDestination): GameS
     if (idx !== state.activePlayerIndex) return p;
     if (target.roomId !== null) {
       const slot = getFreeRoomSlot(state, target.roomId, idx);
-      const prevVisited = p.visitedRooms ?? [];
+      const prevVisited = p.visitedRooms;
       const visitedRooms = prevVisited.includes(target.roomId)
         ? prevVisited
         : [...prevVisited, target.roomId];
@@ -422,27 +425,64 @@ export function applyMove(state: GameState, target: ReachableDestination): GameS
     details: target.roomId ? { roomId: target.roomId } : undefined,
   };
 
-  return {
+  return openAudit(state, {
     ...state,
     players,
+    pendingMove: null,
     reachableTargets: [],
     phase: target.roomId !== null ? 'awaiting_suggestion' : 'awaiting_end_turn',
     log: [...state.log, logEntry],
     updatedAt: Date.now(),
+  });
+}
+
+/** La ficha empieza a caminar. El destino queda guardado para poder retomarlo tras recargar. */
+export function beginMove(state: GameState, target: ReachableDestination): GameState {
+  if (state.phase !== 'moving') return state;
+  return { ...state, phase: 'animating_move', pendingMove: target, updatedAt: Date.now() };
+}
+
+export function finishMove(state: GameState): GameState {
+  return state.phase === 'animating_move' && state.pendingMove ? applyMove(state, state.pendingMove) : state;
+}
+
+/** Abre una Pista de Auditoría si una persona acaba de entrar en una estancia nueva para ella. */
+function openAudit(before: GameState, after: GameState): GameState {
+  const index = after.activePlayerIndex;
+  const player = after.players[index];
+  if (!after.auditChallengesEnabled || !player.isHuman || !player.roomId) return after;
+  if (before.players[index].visitedRooms.includes(player.roomId)) return after;
+  const question = pickAuditQuestion(player.roomId, after.educationLevel, after.usedAuditIds);
+  return {
+    ...after,
+    audit: { playerIndex: index, questionId: question.id, order: shuffle([0, 1, 2]), selected: null },
+    usedAuditIds: [...after.usedAuditIds, question.id],
   };
 }
+
+export function answerAudit(state: GameState, optionIndex: number): GameState {
+  const { audit } = state;
+  if (!audit || audit.selected !== null) return state;
+  const question = AUDIT_QUESTIONS.find((q) => q.id === audit.questionId)!;
+  return {
+    ...recordAuditChallengeResult(state, audit.playerIndex, question.roomId, optionIndex === question.correctIndex),
+    audit: { ...audit, selected: optionIndex },
+  };
+}
+
+export const closeAudit = (state: GameState): GameState => (state.audit ? { ...state, audit: null } : state);
 
 export function applySecretPassage(state: GameState): GameState {
   const active = state.players[state.activePlayerIndex];
   if (!active.roomId) return state;
   const currentRoom = ROOM_MAP[active.roomId];
-  if (!currentRoom.secretPassageTo) return state;
+  if (!currentRoom.secretPassageTo || state.phase !== 'awaiting_roll') return state;
 
   const destRoomId = currentRoom.secretPassageTo;
   const destRoom = ROOM_MAP[destRoomId];
   const players = state.players.map((p, idx) => {
     if (idx !== state.activePlayerIndex) return p;
-    const prevVisited = p.visitedRooms ?? [];
+    const prevVisited = p.visitedRooms;
     const visitedRooms = prevVisited.includes(destRoomId)
       ? prevVisited
       : [...prevVisited, destRoomId];
@@ -462,11 +502,11 @@ export function applySecretPassage(state: GameState): GameState {
     actorName: active.name,
     actorSuspectId: active.suspectId,
     type: 'passage',
-    message: `${active.name} usó el pasadizo secreto: ${currentRoom.shortName} → ${destRoom.shortName}.`,
+    message: `${active.name} usó el conducto técnico: ${currentRoom.shortName} → ${destRoom.shortName}.`,
     details: { roomId: destRoomId },
   };
 
-  return {
+  return openAudit(state, {
     ...state,
     players,
     dice: null,
@@ -476,7 +516,7 @@ export function applySecretPassage(state: GameState): GameState {
     phase: 'awaiting_suggestion',
     log: [...state.log, logEntry],
     updatedAt: Date.now(),
-  };
+  });
 }
 
 export function recordAuditChallengeResult(
@@ -490,14 +530,14 @@ export function recordAuditChallengeResult(
 
   const players = state.players.map((p, idx) => {
     if (idx !== playerIndex) return p;
-    const prevVisited = p.visitedRooms ?? [];
+    const prevVisited = p.visitedRooms;
     const visitedRooms = prevVisited.includes(roomId) ? prevVisited : [...prevVisited, roomId];
     return {
       ...p,
       visitedRooms,
-      auditAnsweredCount: (p.auditAnsweredCount ?? 0) + 1,
-      auditCorrectCount: (p.auditCorrectCount ?? 0) + (correct ? 1 : 0),
-      auditBonusMove: (p.auditBonusMove ?? 0) + (correct ? 1 : 0),
+      auditAnsweredCount: p.auditAnsweredCount + 1,
+      auditCorrectCount: p.auditCorrectCount + (correct ? 1 : 0),
+      auditBonusMove: p.auditBonusMove + (correct ? 1 : 0),
     };
   });
 
@@ -527,11 +567,13 @@ export function recordAuditChallengeResult(
  */
 export function startSuggestion(state: GameState, hypothesis: Hypothesis): GameState {
   const active = state.players[state.activePlayerIndex];
-  if (active.roomId !== hypothesis.roomId) return state;
+  if (active.roomId !== hypothesis.roomId || state.hasSuggestedThisTurn) return state;
 
   // Rule: Pull named suspect into the room (if played by someone in the game)
   let pulledLog: LogEntry | null = null;
   const nextPlayers = state.players.map((p, idx) => {
+    // Haber sido convocado permite sospechar sin moverse una sola vez
+    if (idx === state.activePlayerIndex) return { ...p, wasPulledIntoRoom: false };
     if (p.suspectId === hypothesis.suspectId && p.roomId !== hypothesis.roomId) {
       pulledLog = {
         id: makeId('pull'),
@@ -579,7 +621,6 @@ export function startSuggestion(state: GameState, hypothesis: Hypothesis): GameS
     currentCheckerIndex: state.activePlayerIndex,
     checkedPlayerIndices: [],
     matchingCardsForCurrent: [],
-    needsPrivacyHandoff: false,
     refutedByPlayerIndex: null,
     revealedCardId: null,
     noOneRefuted: false,
@@ -608,10 +649,6 @@ export function advanceRefutationStep(
     const checked = [...refState.checkedPlayerIndices, nextIdx];
 
     if (matches.length > 0) {
-      const originIsHuman = state.players[refState.originPlayerIndex].isHuman;
-      const multipleHumans = state.players.filter((p) => p.isHuman).length > 1;
-      const needsPrivacyHandoff = checker.isHuman && (multipleHumans || !originIsHuman);
-
       return {
         ...state,
         phase: 'refuting',
@@ -620,13 +657,28 @@ export function advanceRefutationStep(
           currentCheckerIndex: nextIdx,
           checkedPlayerIndices: checked,
           matchingCardsForCurrent: matches,
-          needsPrivacyHandoff,
         },
         updatedAt: Date.now(),
       };
     }
 
-    // No match: record silently (no card held by checker), continue clockwise
+    // Que alguien no pueda refutar es información pública: queda en el registro
+    state = {
+      ...state,
+      log: [
+        ...state.log,
+        {
+          id: makeId('pass'),
+          turn: state.turnNumber,
+          timestamp: Date.now(),
+          actorName: checker.name,
+          actorSuspectId: checker.suspectId,
+          type: 'pass',
+          message: `${checker.name} no tiene ninguna de las tres cartas.`,
+          details: { ...refState.hypothesis },
+        },
+      ],
+    };
     refState = {
       ...refState,
       currentCheckerIndex: nextIdx,
@@ -649,15 +701,26 @@ export function advanceRefutationStep(
     details: { ...refState.hypothesis },
   };
 
+  // La CPU anota como confirmadas las cartas nombradas que no tiene ella
+  const named = Object.values(refState.hypothesis) as CardId[];
+  const players = state.players.map((p, idx) => {
+    if (idx !== refState.originPlayerIndex || p.isHuman) return p;
+    const notebook = { ...p.notebook };
+    for (const id of named) {
+      if (!p.hand.includes(id)) notebook[id] = { mark: 'confirmed', note: 'Nadie la tiene' };
+    }
+    return { ...p, notebook };
+  });
+
   return {
     ...state,
+    players,
     phase: 'showing_refutation',
     refutation: {
       ...refState,
       currentCheckerIndex: nextIdx,
       matchingCardsForCurrent: [],
-      needsPrivacyHandoff: false,
-      refutedByPlayerIndex: null,
+        refutedByPlayerIndex: null,
       revealedCardId: null,
       noOneRefuted: true,
     },
@@ -676,22 +739,19 @@ export function applyRefutationChoice(state: GameState, chosenCardId: CardId): G
     return state;
   }
 
-  // Auto-update AI notebook when an AI receives a refutation
+  // La carta mostrada queda anotada en la libreta de quien preguntó
   const players = state.players.map((p, idx) => {
     if (idx !== ref.originPlayerIndex) return p;
-    if (!p.isHuman) {
-      return {
-        ...p,
-        notebook: {
-          ...p.notebook,
-          [chosenCardId]: {
-            mark: 'ruled_out',
-            note: `Mostrada por ${refuter.name}`,
-          },
+    return {
+      ...p,
+      notebook: {
+        ...p.notebook,
+        [chosenCardId]: {
+          mark: 'ruled_out',
+          note: (p.isHuman && p.notebook[chosenCardId].note) || `Mostrada por ${refuter.name}`,
         },
-      };
-    }
-    return p;
+      },
+    };
   });
 
   const refuteLog: LogEntry = {
@@ -708,9 +768,6 @@ export function applyRefutationChoice(state: GameState, chosenCardId: CardId): G
     },
   };
 
-  const multipleHumans = state.players.filter((p) => p.isHuman).length > 1;
-  const needsPrivacyHandoff = origin.isHuman && multipleHumans;
-
   return {
     ...state,
     players,
@@ -719,7 +776,6 @@ export function applyRefutationChoice(state: GameState, chosenCardId: CardId): G
       ...ref,
       refutedByPlayerIndex: ref.currentCheckerIndex,
       revealedCardId: chosenCardId,
-      needsPrivacyHandoff,
     },
     log: [...state.log, refuteLog],
     updatedAt: Date.now(),
@@ -727,6 +783,7 @@ export function applyRefutationChoice(state: GameState, chosenCardId: CardId): G
 }
 
 export function dismissRefutationReveal(state: GameState): GameState {
+  if (state.phase !== 'showing_refutation') return state;
   return {
     ...state,
     refutation: null,
@@ -794,7 +851,9 @@ export function applyAccusation(state: GameState, hypothesis: Hypothesis): GameS
     message: `Acusación incorrecta. ${active.name} queda eliminado de la investigación, pero seguirá mostrando cartas para refutar.`,
   };
 
-  const remainingActive = players.filter((p) => !p.eliminated);
+  // Sin personas en juego no tiene sentido esperar a que la CPU termine sola
+  const hasHumans = players.some((p) => p.isHuman);
+  const remainingActive = players.filter((p) => !p.eliminated && (p.isHuman || !hasHumans));
   if (remainingActive.length === 0) {
     return {
       ...state,
@@ -815,7 +874,7 @@ export function applyAccusation(state: GameState, hypothesis: Hypothesis): GameS
         actorName: 'Archivo Cifrado',
         actorSuspectId: active.suspectId,
         type: 'system',
-        message: 'Todos los investigadores han sido eliminados. La brecha permanece sin resolver.',
+        message: 'No queda nadie que pueda acusar. La brecha permanece sin resolver.',
       }],
       updatedAt: Date.now(),
     };
@@ -855,7 +914,12 @@ export function endTurn(state: GameState): GameState {
 
   return {
     ...state,
+    players: state.players.map((p, idx) =>
+      idx === state.activePlayerIndex ? { ...p, wasPulledIntoRoom: false } : p
+    ),
     activePlayerIndex: nextIdx,
+    pendingMove: null,
+    audit: null,
     turnNumber: state.turnNumber + 1,
     phase: 'awaiting_roll',
     dice: null,
@@ -913,15 +977,14 @@ export function getAIUnknowns(player: Player): {
   vectors: VectorId[];
   rooms: RoomId[];
 } {
-  const suspects = SUSPECTS.map((s) => s.id).filter(
-    (id) => player.notebook[id].mark !== 'ruled_out'
-  );
-  const vectors = VECTORS.map((v) => v.id).filter(
-    (id) => player.notebook[id].mark !== 'ruled_out'
-  );
-  const rooms = ROOMS.map((r) => r.id).filter(
-    (id) => player.notebook[id].mark !== 'ruled_out'
-  );
+  // Una carta confirmada cierra su categoría
+  const candidates = <T extends CardId>(ids: T[]): T[] => {
+    const confirmed = ids.filter((id) => player.notebook[id].mark === 'confirmed');
+    return confirmed.length > 0 ? confirmed : ids.filter((id) => player.notebook[id].mark !== 'ruled_out');
+  };
+  const suspects = candidates(SUSPECTS.map((s) => s.id));
+  const vectors = candidates(VECTORS.map((v) => v.id));
+  const rooms = candidates(ROOMS.map((r) => r.id));
   return { suspects, vectors, rooms };
 }
 
@@ -952,18 +1015,38 @@ export function chooseAIRefutationCard(matchingCards: CardId[], rng: () => numbe
   return matchingCards[Math.floor(rng() * matchingCards.length)];
 }
 
-/**
- * Estimates Manhattan distance from a corridor tile to the nearest door of any target room.
- */
-function distanceToClosestUnknownRoom(pos: GridPos, targetRooms: RoomId[]): number {
-  const doors = DOORS.filter((d) => targetRooms.includes(d.roomId));
-  const pool = doors.length > 0 ? doors : DOORS;
-  let best = Infinity;
-  for (const d of pool) {
-    const dist = Math.abs(pos.x - d.corridorTile.x) + Math.abs(pos.y - d.corridorTile.y);
-    if (dist < best) best = dist;
+/** Pasos por pasillo desde cada casilla hasta la puerta más cercana de las estancias indicadas. */
+function corridorDistancesTo(targetRooms: RoomId[]): Map<string, number> {
+  const dist = new Map<string, number>();
+  const queue: GridPos[] = [];
+  for (const d of DOORS) {
+    const key = `${d.corridorTile.x},${d.corridorTile.y}`;
+    if (!targetRooms.includes(d.roomId) || dist.has(key)) continue;
+    dist.set(key, 0);
+    queue.push(d.corridorTile);
   }
-  return best;
+  for (let i = 0; i < queue.length; i++) {
+    const { x, y } = queue[i];
+    const next = dist.get(`${x},${y}`)! + 1;
+    for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+      const key = `${nx},${ny}`;
+      if (!isCorridorTile(nx, ny) || dist.has(key)) continue;
+      dist.set(key, next);
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  return dist;
+}
+
+/** Casilla alcanzable que más acerca a una estancia. */
+export function stepTowards(targets: ReachableDestination[], roomId: RoomId): ReachableDestination | null {
+  const direct = targets.find((t) => t.roomId === roomId);
+  if (direct) return direct;
+  const dist = corridorDistancesTo([roomId]);
+  const steps = (t: GridPos) => dist.get(`${t.x},${t.y}`) ?? Infinity;
+  return targets
+    .filter((t) => t.roomId === null)
+    .reduce<ReachableDestination | null>((best, t) => (!best || steps(t) < steps(best) ? t : best), null);
 }
 
 export function shouldAIUseSecretPassage(player: Player): boolean {
@@ -989,24 +1072,90 @@ export function chooseAIMove(
     return unknownRoomTargets[Math.floor(rng() * unknownRoomTargets.length)];
   }
 
-  // 2. Otherwise move to any reachable room ONLY if closer? Actually prefer corridor tile closest to an unknown room!
+  // 2. Otherwise walk towards the closest unknown room
   const corridorTargets = targets.filter((t) => t.roomId === null);
   if (corridorTargets.length > 0) {
-    corridorTargets.sort((a, b) => {
-      const da = distanceToClosestUnknownRoom(a, unknownRooms);
-      const db = distanceToClosestUnknownRoom(b, unknownRooms);
-      if (da !== db) return da - db;
-      return b.distance - a.distance; // Advance further when tied
-    });
-    return corridorTargets[0];
+    const dist = corridorDistancesTo(unknownRooms);
+    const steps = (t: GridPos) => dist.get(`${t.x},${t.y}`) ?? Infinity;
+    return corridorTargets.reduce((best, t) => (steps(t) < steps(best) ? t : best));
   }
 
   // 3. Fallback: pick any reachable target
   return targets[Math.floor(rng() * targets.length)];
 }
 
-export function getCardName(cardId: CardId): string {
-  return CARD_MAP[cardId]?.name ?? cardId;
+/** Indica si le toca decidir a un jugador CPU. */
+export function isAITurn(state: GameState): boolean {
+  if (state.phase === 'gameover' || state.phase === 'animating_move' || state.audit) return false;
+  const index = state.phase === 'refuting' ? state.refutation!.currentCheckerIndex : state.activePlayerIndex;
+  return !state.players[index].isHuman;
+}
+
+/** Una decisión de la CPU. La interfaz las separa en el tiempo. */
+export function aiStep(state: GameState, rng: () => number = Math.random): GameState {
+  if (!isAITurn(state)) return state;
+  const active = state.players[state.activePlayerIndex];
+  const suggest = () => startSuggestion(state, chooseAIHypothesis(active, active.roomId!, rng));
+  const deduced = getAIDeducedSolution(active);
+
+  switch (state.phase) {
+    case 'refuting':
+      return applyRefutationChoice(state, chooseAIRefutationCard(state.refutation!.matchingCardsForCurrent, rng));
+    case 'awaiting_roll': {
+      if (deduced) return applyAccusation(state, deduced);
+      const roomIsUnknown = active.roomId !== null && getAIUnknowns(active).rooms.includes(active.roomId);
+      if (active.wasPulledIntoRoom && roomIsUnknown) return suggest();
+      if (shouldAIUseSecretPassage(active)) return applySecretPassage(state);
+      return applyDiceRoll(state, rollTwoDice(rng));
+    }
+    case 'moving':
+      return beginMove(state, chooseAIMove(active, state.reachableTargets, rng));
+    case 'awaiting_suggestion':
+      return active.roomId && !state.hasSuggestedThisTurn ? suggest() : endTurn(state);
+    case 'showing_refutation':
+      return dismissRefutationReveal(state);
+    default:
+      return deduced ? applyAccusation(state, deduced) : endTurn(state);
+  }
+}
+
+/**
+ * Persona que debe tener el dispositivo en este momento, o null si la pantalla no muestra nada privado.
+ */
+export function getPrivateViewer(state: GameState): number | null {
+  if (state.phase === 'gameover') return null;
+  const index = state.phase === 'refuting' ? state.refutation!.currentCheckerIndex : state.activePlayerIndex;
+  return state.players[index].isHuman ? index : null;
+}
+
+/** Comprueba que un estado recuperado del navegador es coherente antes de usarlo. */
+export function isValidSave(value: unknown): value is GameState {
+  const s = value as GameState;
+  if (!s || typeof s !== 'object' || s.version !== SAVE_VERSION || s.phase === 'gameover') return false;
+  if (!Array.isArray(s.players) || s.players.length < 3 || s.players.length > 6 || !Array.isArray(s.log)) return false;
+  const okPlayers = s.players.every(
+    (p, i) =>
+      p?.index === i &&
+      typeof p.name === 'string' &&
+      typeof p.isHuman === 'boolean' &&
+      SUSPECT_MAP[p.suspectId] !== undefined &&
+      (p.roomId === null ? isCorridorTile(p.pos?.x, p.pos?.y) : ROOM_MAP[p.roomId] !== undefined) &&
+      Array.isArray(p.visitedRooms) &&
+      Array.isArray(p.hand) &&
+      ALL_CARDS.every((c) => p.notebook?.[c.id] !== undefined)
+  );
+  const cards = [...s.players.flatMap((p) => p?.hand ?? []), ...Object.values(s.solution ?? {})];
+  return (
+    okPlayers &&
+    s.players[s.activePlayerIndex] !== undefined &&
+    cards.length === ALL_CARDS.length &&
+    ALL_CARDS.every((c) => cards.includes(c.id)) &&
+    Array.isArray(s.usedAuditIds) &&
+    (s.phase !== 'moving' || (Array.isArray(s.reachableTargets) && s.reachableTargets.length > 0)) &&
+    (s.phase !== 'animating_move' || Array.isArray(s.pendingMove?.path)) &&
+    ((s.phase !== 'refuting' && s.phase !== 'showing_refutation') || !!s.refutation) &&
+    (!s.audit || AUDIT_QUESTIONS.some((q) => q.id === s.audit!.questionId))
+  );
 }
 
 // =====================================
@@ -1027,14 +1176,8 @@ export function loadGameFromStorage(): GameState | null {
     if (typeof window === 'undefined' || !window.localStorage) return null;
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as GameState;
-    if (!parsed || parsed.version !== SAVE_VERSION || !Array.isArray(parsed.players)) {
-      return null;
-    }
-    if (parsed.players.length < 3 || parsed.players.length > 6) {
-      return null;
-    }
-    return parsed;
+    const parsed: unknown = JSON.parse(raw);
+    return isValidSave(parsed) ? parsed : null;
   } catch {
     return null;
   }

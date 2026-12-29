@@ -1,9 +1,10 @@
-import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Radar, ShieldCheck, X, XCircle } from 'lucide-react';
+import { AUDIT_QUESTIONS } from '../game/auditData';
 import { CARD_MAP, ROOM_MAP } from '../game/data';
-import { AuditQuestion, CARD_DOSSIERS } from '../game/education';
-import { CardId } from '../game/types';
+import { CARD_DOSSIERS } from '../game/education';
+import { ActiveAudit, CardId } from '../game/types';
 import { CardIcon } from './CardVisuals';
+import { focusDialog } from './focusDialog';
 
 export function DossierModal({
   cardId,
@@ -26,6 +27,8 @@ export function DossierModal({
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4"
       role="dialog"
+      tabIndex={-1}
+      ref={focusDialog}
       aria-modal="true"
       aria-labelledby="dossier-modal-title"
     >
@@ -98,15 +101,16 @@ export function DossierModal({
 }
 
 export function AuditChallengeModal({
-  question,
-  onComplete,
-  onSkip,
+  audit,
+  onAnswer,
+  onClose,
 }: {
-  question: AuditQuestion;
-  onComplete: (correct: boolean) => void;
-  onSkip: () => void;
+  audit: ActiveAudit;
+  onAnswer: (optionIndex: number) => void;
+  onClose: () => void;
 }) {
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const question = AUDIT_QUESTIONS.find((q) => q.id === audit.questionId)!;
+  const selectedIndex = audit.selected;
   const room = ROOM_MAP[question.roomId];
   const answered = selectedIndex !== null;
   const isCorrect = selectedIndex === question.correctIndex;
@@ -115,6 +119,8 @@ export function AuditChallengeModal({
     <div
       className="fixed inset-0 z-[55] flex items-center justify-center bg-black/80 p-4"
       role="dialog"
+      tabIndex={-1}
+      ref={focusDialog}
       aria-modal="true"
       aria-labelledby="audit-quiz-title"
     >
@@ -122,7 +128,7 @@ export function AuditChallengeModal({
         <div className="mb-3 flex items-start justify-between gap-3 border-b border-slate-700/70 pb-3">
           <div>
             <div className="font-mono text-[11px] text-amber-300">
-              Pista de Auditoría · {room.shortName} · Nivel {question.difficulty}
+              Pista de Auditoría · {room.shortName} · Nivel {question.difficulty === 'basico' ? 'básico' : question.difficulty}
             </div>
             <h2 id="audit-quiz-title" className="mt-0.5 font-display text-2xl font-bold text-slate-100">
               Control rápido de ciberseguridad
@@ -131,7 +137,7 @@ export function AuditChallengeModal({
           {!answered && (
             <button
               type="button"
-              onClick={onSkip}
+              onClick={onClose}
               className="rounded-md px-2.5 py-1 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-200 whitespace-nowrap"
             >
               Omitir
@@ -142,7 +148,8 @@ export function AuditChallengeModal({
         <p className="mb-4 text-sm leading-relaxed text-slate-200">{question.question}</p>
 
         <div className="space-y-2">
-          {question.options.map((opt, idx) => {
+          {audit.order.map((idx, position) => {
+            const opt = question.options[idx];
             const isPicked = selectedIndex === idx;
             const isRightOption = idx === question.correctIndex;
             let btnStyle =
@@ -162,11 +169,11 @@ export function AuditChallengeModal({
                 key={idx}
                 type="button"
                 disabled={answered}
-                onClick={() => setSelectedIndex(idx)}
+                onClick={() => onAnswer(idx)}
                 className={`flex w-full items-center gap-3 rounded-lg border px-3.5 py-2.5 text-left text-sm transition-colors ${btnStyle}`}
               >
                 <span className="font-mono text-xs text-slate-400 shrink-0">
-                  {String.fromCharCode(65 + idx)}.
+                  {String.fromCharCode(65 + position)}.
                 </span>
                 <span className="flex-1">{opt}</span>
                 {answered && isRightOption && (
@@ -191,7 +198,7 @@ export function AuditChallengeModal({
             <div className="mb-1 font-semibold">
               {isCorrect
                 ? 'Respuesta correcta · Has ganado +1 al movimiento en tu próxima tirada'
-                : 'Buena revisión · Así funciona en la práctica'}
+                : 'No es esa · Así funciona en la práctica'}
             </div>
             <p>{question.explanation}</p>
           </div>
@@ -201,7 +208,7 @@ export function AuditChallengeModal({
           {answered ? (
             <button
               type="button"
-              onClick={() => onComplete(isCorrect)}
+              onClick={onClose}
               className="rounded-lg bg-sky-600 px-5 py-2 text-sm font-semibold text-white hover:bg-sky-500"
             >
               Continuar turno
